@@ -4,3 +4,7 @@ node_modules/
 data/session.json
 data/weather.local.toml
 .worktrees/
+# Personal planning data stays on this Mac. defaults.toml is kept: the CLI finds the repo by it.
+data/*
+!data/defaults.toml
+.DS_Store
