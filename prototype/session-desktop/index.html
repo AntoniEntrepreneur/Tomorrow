@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<!-- PROTOTYPE (issue #175). The frame around the design: picks variant, day and screen size.
+     The design itself is session.html, shown in an iframe so this bar never covers it. -->
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PROTOTYPE: Session desktop layout</title>
+<style>
+*{box-sizing:border-box;margin:0}
+body{height:100dvh;display:grid;grid-template-rows:1fr auto;background:#5b5f66;font:500 13px/1.2 system-ui,sans-serif;overflow:hidden}
+#stage{position:relative;overflow:hidden;min-height:0}
+iframe{position:absolute;border:0;transform-origin:0 0;background:#1a1714}
+#bar{display:flex;flex-wrap:wrap;gap:6px 18px;align-items:center;justify-content:center;padding:7px 12px;background:#fff;color:#111}
+#bar div{display:flex;gap:4px;align-items:center}
+button{font:inherit;padding:6px 10px;border:1px solid #bbb;border-radius:6px;background:#fff;color:#111;cursor:pointer}
+button[aria-pressed=true]{background:#111;color:#fff;border-color:#111}
+button:focus-visible{outline:3px solid #2b6fff;outline-offset:1px}
+#name{min-width:15em;text-align:center;font-weight:700}
+#fit{color:#444;min-width:15em}
+</style></head><body>
+<div id="stage"><iframe id="f" title="Session prototype"></iframe></div>
+<div id="bar">
+  <div><button id="prev" aria-label="Previous variant">←</button><span id="name"></span><button id="next" aria-label="Next variant">→</button></div>
+  <div id="days"></div><div id="sizes"></div><span id="fit" role="status"></span>
+</div>
+<script>
+const NAMES={A:"Split desk",B:"Top bar + one list",C:"Centre rail"};
+const DAYS={empty:"Empty day",typical:"Typical day",busy:"Busy day"};
+const SIZES={full:["This window"],mac:["1440×900",1440,900],phone:["390×844",390,844],zoom:["Mac at 200%",720,450]};
+const q=new URLSearchParams(location.search), f=document.getElementById("f"), stage=document.getElementById("stage");
+const pick=(k,set,d)=>q.get(k) in set?q.get(k):d;
+let v=pick("variant",NAMES,"A"), day=pick("day",DAYS,"busy"), size=pick("size",SIZES,"full");
+const $=id=>document.getElementById(id);
+function paint(){
+  history.replaceState(null,"","?"+new URLSearchParams({variant:v,day,size}));
+  $("name").textContent=v+" · "+NAMES[v];
+  const btns=(set,cur,label)=>Object.keys(set).map(k=>`<button data-k="${k}" aria-pressed="${k===cur}">${label(set[k])}</button>`).join("");
+  $("days").innerHTML=btns(DAYS,day,x=>x); $("sizes").innerHTML=btns(SIZES,size,x=>x[0]);
+  const W=stage.clientWidth,H=stage.clientHeight,[,w=W,h=H]=SIZES[size];
+  const s=size==="full"?1:Math.min(W/w,H/h,size==="zoom"?2:1);
+  Object.assign(f.style,{width:w+"px",height:h+"px",transform:`scale(${s})`,left:Math.max(0,(W-w*s)/2)+"px",top:Math.max(0,(H-h*s)/2)+"px"});
+}
+function step(d){const k=Object.keys(NAMES);v=k[(k.indexOf(v)+d+k.length)%k.length];f.contentWindow.setVariant(v);paint()}
+window.protoStep=step;
+window.protoFit=t=>{$("fit").textContent=t};
+$("prev").onclick=()=>step(-1); $("next").onclick=()=>step(1);
+$("days").onclick=e=>{const k=e.target.dataset.k;if(k){day=k;f.contentWindow.setDay(k);paint()}};
+$("sizes").onclick=e=>{const k=e.target.dataset.k;if(k){size=k;paint()}};
+addEventListener("keydown",e=>{if(e.key==="ArrowLeft")step(-1);if(e.key==="ArrowRight")step(1)});
+addEventListener("resize",paint);
+f.src=`session.html?variant=${v}&day=${day}`; paint();
+</script></body></html>
