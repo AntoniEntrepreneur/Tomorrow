@@ -127,6 +127,23 @@ def test_render_plan_has_no_prototype_switcher() -> None:
     assert "v-tl-cards" not in html
 
 
+def test_render_plan_embeds_fonts_and_requests_no_external_font() -> None:
+    html = render_plan(
+        plan_date=date(2026, 8, 11),
+        bounds=DayBounds(wake="06:30", sleep="23:00"),
+    )
+
+    assert "fonts.googleapis.com" not in html
+    assert "fonts.gstatic.com" not in html
+    assert "@font-face" in html
+    assert "Instrument Serif" in html
+    assert "Outfit" in html
+    assert "DM Mono" in html
+    assert "data:font/woff2;base64," in html
+    assert '.block.anchor' in html
+    assert '.block.flex' in html
+
+
 def test_render_plan_shows_anchors_in_start_order() -> None:
     breakfast = Anchor(name="Breakfast", start=time(8, 0), duration=timedelta(minutes=30))
     standup = Anchor(name="Standup", start=time(7, 0), duration=timedelta(minutes=15))

@@ -1,3 +1,4 @@
+import base64
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
 import re
@@ -18,10 +19,30 @@ from tomorrow.domain import (
 )
 
 _TEMPLATES_DIR = Path(__file__).parent / "templates"
+_STATIC_DIR = Path(__file__).parent / "static"
+_SHARED_CSS_PATH = _STATIC_DIR / "shared.css"
+_FONT_URL_PATTERN = re.compile(r'url\("fonts/([\w.-]+)"\)')
 
 PLAN_FILENAME = "🌅 Tomorrow Plan.html"
 
 _MARKER_PATTERN = re.compile(r'<meta name="tomorrow-plan" content="(\d{4}-\d{2}-\d{2})">')
+
+
+def _embedded_shared_style() -> str:
+    """The shared tokens/block-styles CSS with its fonts embedded as data URIs.
+
+    The Plan must stay a standalone file, so fonts can't be served from disk
+    the way the Session serves them.
+    """
+
+    css = _SHARED_CSS_PATH.read_text(encoding="utf-8")
+
+    def _inline_font(match: re.Match[str]) -> str:
+        font_bytes = (_STATIC_DIR / "fonts" / match.group(1)).read_bytes()
+        data = base64.b64encode(font_bytes).decode("ascii")
+        return f'url("data:font/woff2;base64,{data}")'
+
+    return _FONT_URL_PATTERN.sub(_inline_font, css)
 
 
 class ForeignPlanFileError(Exception):
@@ -265,6 +286,7 @@ def render_plan(
         wake=bounds.wake,
         sleep=_clock_label(sleep, wake=wake),
         weather=weather,
+        shared_style=_embedded_shared_style(),
         timeline=_timeline_views(bounds=bounds, anchors=anchors, flexes=flexes),
         prep_bundles=_prep_bundles(
             anchors=anchors, flexes=flexes, checklists=library, wake=wake

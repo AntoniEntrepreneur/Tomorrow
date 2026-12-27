@@ -13,21 +13,12 @@
       }
     } catch (_) {}
   </script>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:ital,wght@0,400;0,500;1,400&family=Instrument+Serif:ital@0;1&family=Outfit:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>{{ shared_style|safe }}</style>
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
     :root {
       color-scheme: dark;
-      --bg: #1a1714;
-      --rail: #948877;
-      --ink: #ece4d8;
-      --anchor: #7fae8a;
-      --anchor-bg: #213027;
-      --flex: #b8987f;
-      --flex-bg: #2a241f;
       --prep-bg: #221e1a;
       --prep-border: #3a332c;
       --gap-line: rgba(255,255,255,0.14);
@@ -210,18 +201,8 @@
     .v-tl-base .block {
       position: relative;
       margin-bottom: 0.35rem;
-      border-radius: 8px;
       padding: 0.65rem 0.85rem;
       border-left: 3px solid transparent;
-    }
-    .v-tl-base .block.anchor {
-      background: var(--anchor-bg);
-      border-left-color: var(--anchor);
-    }
-    .v-tl-base .block.flex {
-      background: var(--flex-bg);
-      border-left-color: var(--flex);
-      border-left-style: dashed;
     }
     .v-tl-base .block.gap-filler {
       background: transparent;

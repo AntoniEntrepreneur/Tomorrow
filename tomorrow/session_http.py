@@ -206,6 +206,17 @@ class SessionHandler(BaseHTTPRequestHandler):
             asset = Path(__file__).parent / "static" / Path(path).name
             self._send(200, "text/javascript; charset=utf-8", asset.read_bytes())
             return
+        if path == "/static/shared.css":
+            asset = Path(__file__).parent / "static" / "shared.css"
+            self._send(200, "text/css; charset=utf-8", asset.read_bytes())
+            return
+        if path.startswith("/static/fonts/") and path.endswith(".woff2"):
+            asset = Path(__file__).parent / "static" / "fonts" / Path(path).name
+            if asset.is_file():
+                self._send(200, "font/woff2", asset.read_bytes())
+                return
+            self.send_error(404)
+            return
         if path == "/api/session":
             self._send_json(200, session_view(self.server.repo_root, **self._view_args()))
             return
