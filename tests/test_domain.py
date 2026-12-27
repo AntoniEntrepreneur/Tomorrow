@@ -265,6 +265,44 @@ def test_finalize_plan_catches_overlap_between_two_anchors_after_midnight() -> N
     assert result.blockers == (AnchorOverlapBlocker(first=first, second=second),)
 
 
+def test_finalize_plan_finds_overlap_for_every_pair_not_just_neighbours() -> None:
+    # Deep work (9:00-17:00) contains both Standup and Lunch, but Standup and
+    # Lunch don't overlap each other, so the pair (Deep work, Lunch) is not
+    # adjacent in start order and a neighbour-only check would miss it.
+    deep_work = Anchor(name="Deep work", start=time(9, 0), duration=timedelta(hours=8))
+    standup = Anchor(name="Standup", start=time(10, 0), duration=timedelta(minutes=30))
+    lunch = Anchor(name="Lunch", start=time(13, 0), duration=timedelta(minutes=30))
+
+    result = finalize_plan(bounds=BOUNDS, drafts=[], anchors=[deep_work, standup, lunch])
+
+    assert not result.ok
+    assert set(result.blockers) == {
+        AnchorOverlapBlocker(first=deep_work, second=standup),
+        AnchorOverlapBlocker(first=deep_work, second=lunch),
+    }
+
+
+def test_compute_gaps_does_not_reopen_when_short_anchor_ends_inside_longer_one() -> None:
+    deep_work = Anchor(name="Deep work", start=time(9, 0), duration=timedelta(hours=8))
+    standup = Anchor(name="Standup", start=time(10, 0), duration=timedelta(minutes=30))
+
+    gaps = compute_gaps(bounds=BOUNDS, anchors=[deep_work, standup])
+
+    assert gaps == (
+        Gap(start=time(6, 30), end=time(9, 0)),
+        Gap(start=time(17, 0), end=time(23, 0)),
+    )
+
+
+def test_compute_gaps_nested_short_anchor_clipped_to_sleep_past_midnight() -> None:
+    long_block = Anchor(name="Night shift", start=time(19, 0), duration=timedelta(hours=6))
+    nested = Anchor(name="Break", start=time(20, 0), duration=timedelta(minutes=15))
+
+    gaps = compute_gaps(bounds=OVERNIGHT_BOUNDS, anchors=[long_block, nested])
+
+    assert gaps == (Gap(start=time(7, 0), end=time(19, 0)),)
+
+
 def test_finalize_plan_blocks_when_wake_equals_sleep() -> None:
     degenerate_bounds = DayBounds(wake="07:00", sleep="07:00")
 

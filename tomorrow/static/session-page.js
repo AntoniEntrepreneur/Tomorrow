@@ -174,10 +174,35 @@ function restoreAutofilled(form, fieldNames) {
       return Math.max(floor, Math.round((durationMin / Math.max(total, 1)) * 520));
     }
 
+    // Short rail labels for each conflict kind session_view reports (see
+    // tomorrow/session.py's `_rail_conflicts`); the full sentence from
+    // `message` is kept too, as a tooltip, so the mark is explained in
+    // words as well as color without crowding the block.
+    const CONFLICT_LABELS = {
+      anchor_overlap: "Overlap",
+      anchor_out_of_bounds: "Outside day bounds",
+      flex_does_not_fit: "Doesn't fit"
+    };
+
+    function conflictsByItemId(session) {
+      const map = {};
+      (session.conflicts || []).forEach(entry => {
+        (entry.item_ids || []).forEach(id => {
+          (map[id] = map[id] || []).push(entry);
+        });
+      });
+      return map;
+    }
+
     function railRows(session) {
       const wakeClock = session.bounds.wake;
       const sleep = toWakeMin(session.bounds.sleep, wakeClock);
-      const occupied = (session.anchors || []).map(item => ({
+      const conflicts = conflictsByItemId(session);
+      const tagConflicts = item => {
+        item.conflicts = conflicts[item.id] || [];
+        return item;
+      };
+      const occupied = (session.anchors || []).map(item => tagConflicts({
         kind: "anchor",
         id: item.id,
         name: item.name,
@@ -186,7 +211,7 @@ function restoreAutofilled(form, fieldNames) {
         end: endClock(item.start, item.duration_minutes),
         checklist: item.checklist,
         source: item.source
-      })).concat((session.flexes || []).filter(item => item.start).map(item => ({
+      })).concat((session.flexes || []).filter(item => item.start).map(item => tagConflicts({
         kind: "flex",
         id: item.id,
         name: item.name,
@@ -196,9 +221,30 @@ function restoreAutofilled(form, fieldNames) {
         checklist: item.checklist,
         source: item.source
       }))).sort((a, b) => toWakeMin(a.start, wakeClock) - toWakeMin(b.start, wakeClock));
+
+      // An Anchor whose start itself falls at or past sleep sits entirely
+      // outside day bounds; drawn beyond the rail's end rather than inline,
+      // so it cannot reopen a false Gap across the time it doesn't really
+      // free up (see domain.compute_gaps for the same rule server-side).
+      // One that only runs past sleep (start still before it) stays on the
+      // rail, marked -- its own cursor advance already clips the Gap after it.
+      // A Flex can drift past sleep too (a bounds edit never unplaces one,
+      // per the spec), but that's a "doesn't fit" conflict, not an
+      // out-of-bounds Anchor, so it stays inline rather than taking the
+      // "Outside day bounds" beyond-rail label.
+      const within = [];
+      const beyond = [];
+      for (const item of occupied) {
+        if (item.kind === "anchor" && toWakeMin(item.start, wakeClock) >= sleep) {
+          beyond.push(item);
+        } else {
+          within.push(item);
+        }
+      }
+
       const rows = [];
       let cursor = 0;
-      for (const item of occupied) {
+      for (const item of within) {
         const start = toWakeMin(item.start, wakeClock);
         if (start > cursor) {
           rows.push({
@@ -218,6 +264,9 @@ function restoreAutofilled(form, fieldNames) {
           end: session.bounds.sleep,
           durationMin: sleep - cursor
         });
+      }
+      for (const item of beyond) {
+        rows.push(Object.assign({ beyond: true }, item));
       }
       return rows;
     }
@@ -361,11 +410,22 @@ function restoreAutofilled(form, fieldNames) {
         const checklistLabel = checklistName(row.checklist);
         const icloudTag = row.source === "icloud" ? '<span class="icloud-tag">📅 iCloud</span>' : "";
         const dailyTag = row.source === "daily" ? '<span class="daily-tag">🔁 daily</span>' : "";
-        return '<button type="button" class="block ' + row.kind + '" data-kind="' + row.kind +
-          '" data-id="' + esc(row.id) + '" style="min-height:' + heightPx(row.durationMin, total, 52) + 'px">' +
+        const conflicts = row.conflicts || [];
+        const conflictClass = conflicts.length ? " conflict" : "";
+        const beyondClass = row.beyond ? " beyond-rail" : "";
+        const conflictLabel = conflicts.length
+          ? '<div class="conflict-label" title="' +
+            esc(conflicts.map(entry => entry.message).join(" ")) + '">⚠ ' +
+            esc(conflicts.map(entry => CONFLICT_LABELS[entry.kind] || "Conflict").join(", ")) +
+            "</div>"
+          : "";
+        return '<button type="button" class="block ' + row.kind + conflictClass + beyondClass +
+          '" data-kind="' + row.kind + '" data-id="' + esc(row.id) + '" style="min-height:' +
+          heightPx(row.durationMin, total, 52) + 'px">' +
           '<span class="time-tag">' + esc(startLabel) + "</span>" +
           '<div class="block-title">' + esc(row.name) + icloudTag + dailyTag + "</div>" +
           (checklistLabel ? '<div class="block-checklist">' + esc(checklistLabel) + "</div>" : "") +
+          conflictLabel +
           '<div class="block-range">' + esc(startLabel) + "–" + esc(endLabel) +
           " · " + esc(fmtDur(row.durationMin)) + "</div></button>";
       }).join("");

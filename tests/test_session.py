@@ -812,6 +812,60 @@ def test_session_view_omits_undo_stacks_and_reports_flags(tmp_path: Path) -> Non
     assert view["weather_name"] is None
     assert view["weather_one_liner"] is None
     assert view["checklists"] == []
+    assert view["conflicts"] == []
+
+
+def test_session_view_reports_structured_conflicts_for_rail_items_only(
+    tmp_path: Path,
+) -> None:
+    """Overlap, out-of-bounds and doesn't-fit are structured with ids; an
+    unplaced Flex and an unfinished Draft are not conflicts at all (their
+    own column already says they need attention)."""
+
+    _write_defaults(tmp_path)
+    _write_session(
+        tmp_path,
+        {
+            "plan_date": "2026-08-11",
+            "bounds": {"wake": "06:30", "sleep": "23:00"},
+            "template_offer": "pending",
+            "drafts": [{"id": "draft-1", "name": "Call dentist"}],
+            "anchors": [
+                {"id": "gym", "name": "Gym", "start": "07:00", "duration_minutes": 60},
+                {"id": "call", "name": "Call", "start": "07:30", "duration_minutes": 30},
+                {"id": "late", "name": "Late film", "start": "22:30", "duration_minutes": 90},
+            ],
+            "flexes": [
+                {
+                    "id": "deep-work",
+                    "name": "Deep work",
+                    "start": "20:00",
+                    "duration_minutes": 300,
+                },
+                {"id": "sauna", "name": "Sauna", "duration_minutes": 30},
+            ],
+            "undo": {"past": [], "future": []},
+        },
+    )
+
+    view = session_view(tmp_path, output_dir=tmp_path / "Desktop", now=datetime(2026, 8, 10, 22, 0))
+
+    by_kind = {entry["kind"]: entry for entry in view["conflicts"]}
+    assert by_kind["anchor_overlap"]["item_ids"] == ["gym", "call"]
+    assert "Gym" in by_kind["anchor_overlap"]["message"]
+    assert by_kind["anchor_out_of_bounds"]["item_ids"] == ["late"]
+    assert "Late film" in by_kind["anchor_out_of_bounds"]["message"]
+    assert by_kind["flex_does_not_fit"]["item_ids"] == ["deep-work"]
+    assert "Deep work" in by_kind["flex_does_not_fit"]["message"]
+    assert {entry["kind"] for entry in view["conflicts"]} == {
+        "anchor_overlap",
+        "anchor_out_of_bounds",
+        "flex_does_not_fit",
+    }
+    assert all(
+        "sauna" not in entry["item_ids"] and "draft-1" not in entry["item_ids"]
+        for entry in view["conflicts"]
+    )
 
 
 def test_submit_of_blank_session_writes_plan_html(tmp_path: Path) -> None:
