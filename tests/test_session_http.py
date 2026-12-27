@@ -723,6 +723,13 @@ def test_edit_flex_rename_and_checklist_allowed_while_clashing(tmp_path: Path) -
     already-clashing Flex is still allowed over the edit route."""
     _write_defaults(tmp_path)
     now = datetime(2026, 8, 10, 22, 0)
+    flex_view = add_flex(
+        tmp_path, output_dir=_desktop_dir(tmp_path), name="Read", duration_minutes=60, now=now
+    )
+    item_id = flex_view["flexes"][0]["id"]
+    place_flex(tmp_path, output_dir=_desktop_dir(tmp_path), item_id=item_id, start="07:45", now=now)
+    # Added after placement: Anchors are never refused, so adding one into an
+    # already-placed Flex's spot is allowed -- it only marks the clash.
     add_anchor(
         tmp_path,
         output_dir=_desktop_dir(tmp_path),
@@ -731,11 +738,6 @@ def test_edit_flex_rename_and_checklist_allowed_while_clashing(tmp_path: Path) -
         duration_minutes=30,
         now=now,
     )
-    flex_view = add_flex(
-        tmp_path, output_dir=_desktop_dir(tmp_path), name="Read", duration_minutes=60, now=now
-    )
-    item_id = flex_view["flexes"][0]["id"]
-    place_flex(tmp_path, output_dir=_desktop_dir(tmp_path), item_id=item_id, start="07:45", now=now)
 
     server, thread = _start_server(tmp_path, now=now)
     try:
