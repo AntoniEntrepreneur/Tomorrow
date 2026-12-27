@@ -1,143 +1,157 @@
 {
-  "version": 1,
   "skills": {
     "cleanup": {
-      "source": "AntoniEntrepreneur/skills",
-      "sourceType": "github",
+      "computedHash": "6b662586768ca329ef0690b3e767bffbe3a578a58a8af23c9d37957beb89a2b2",
       "skillPath": "skills/personal/cleanup/SKILL.md",
-      "computedHash": "d41a353e248f28e37b918c31be16e5e9cd258c4af1d1a817e1b0ace02e6db324"
+      "source": "AntoniEntrepreneur/skills",
+      "sourceType": "github"
     },
     "code-review": {
-      "source": "mattpocock/skills",
-      "sourceType": "github",
+      "computedHash": "",
       "skillPath": "skills/engineering/code-review/SKILL.md",
-      "computedHash": "caa9a086baaf9e0f7cd71f64edfa83da6821c05e826b083221f3d02e3d6a1905"
+      "source": "mattpocock/skills",
+      "sourceType": "github"
     },
     "domain-modeling": {
-      "source": "mattpocock/skills",
-      "sourceType": "github",
+      "computedHash": "",
       "skillPath": "skills/engineering/domain-modeling/SKILL.md",
-      "computedHash": "a11713c0ff7870efa3c331b2e273f09116158485246edc89ae5088eefd1b0b48"
+      "source": "mattpocock/skills",
+      "sourceType": "github"
     },
     "explain": {
-      "source": "AntoniEntrepreneur/skills",
-      "sourceType": "github",
+      "computedHash": "b312d1a418337fb4ebe368338ec15927395f1754813b08d065f5c9b031bc4083",
       "skillPath": "skills/personal/explain/SKILL.md",
-      "computedHash": "51696708c324d1b30d6e4f08a893366605a10be5fea32114413c235d4e484f74"
+      "source": "AntoniEntrepreneur/skills",
+      "sourceType": "github"
     },
     "grill-me": {
-      "source": "mattpocock/skills",
-      "sourceType": "github",
+      "computedHash": "",
       "skillPath": "skills/productivity/grill-me/SKILL.md",
-      "computedHash": "9cdbb4b8f7a3aeaef82e6230c9e823500d4a8a1214c726cf342cf9829d34fc7d"
+      "source": "mattpocock/skills",
+      "sourceType": "github"
     },
     "grill-with-docs": {
-      "source": "mattpocock/skills",
-      "sourceType": "github",
+      "computedHash": "",
       "skillPath": "skills/engineering/grill-with-docs/SKILL.md",
-      "computedHash": "35e62aa423aaeab6a414bcac273f56dfb17802ef2334b41b6a3b00f28196c8cf"
+      "source": "mattpocock/skills",
+      "sourceType": "github"
     },
     "grilling": {
-      "source": "mattpocock/skills",
-      "sourceType": "github",
+      "computedHash": "",
       "skillPath": "skills/productivity/grilling/SKILL.md",
-      "computedHash": "4dd886b0196bf43729d954ae326016f2bd9f5f79d892500b407c33a753362f14"
+      "source": "mattpocock/skills",
+      "sourceType": "github"
     },
     "handoff": {
-      "source": "AntoniEntrepreneur/skills",
-      "sourceType": "github",
+      "computedHash": "3b4dab54dfcaafe82cf9e5780f88b81a2d86f8b9c1310ca7341f3294d0c0f01a",
       "skillPath": "skills/productivity/handoff/SKILL.md",
-      "computedHash": "2884bd957939c2420a279b40d32d4e650656cfb4639d7972fe95a73ef4704e82"
+      "source": "AntoniEntrepreneur/skills",
+      "sourceType": "github"
     },
     "implement": {
-      "source": "AntoniEntrepreneur/skills",
-      "sourceType": "github",
+      "computedHash": "4bdf4aaa1375c19f120e85ec170aeb42a7958d12f2df2fe953098471eb9a5f18",
       "skillPath": "skills/engineering/implement/SKILL.md",
-      "computedHash": "074e90bccfbcd6f78a30d8d21598da93e4cc73975cf601caf4f80ffef2b04e94"
+      "source": "AntoniEntrepreneur/skills",
+      "sourceType": "github"
     },
     "implement-iso": {
-      "source": "AntoniEntrepreneur/skills",
-      "sourceType": "github",
+      "computedHash": "cabd639c5153af077a08b4320b66f33976630f6b44ff72d8c775f9646248a4da",
       "skillPath": "skills/personal/implement-iso/SKILL.md",
-      "computedHash": "639f1f14a6d3a84a085879808ed388cedf06c9d7fe5ee1e2c7d2e1751edca733"
+      "source": "AntoniEntrepreneur/skills",
+      "sourceType": "github"
     },
     "implement-spec": {
-      "source": "AntoniEntrepreneur/skills",
-      "sourceType": "github",
+      "computedHash": "",
       "skillPath": "skills/engineering/implement-spec/SKILL.md",
-      "computedHash": "cd597aabe9c45db25b26c1dd6b37f2c602a3abeb3f353bb27b83189da4af3898"
+      "source": "AntoniEntrepreneur/skills",
+      "sourceType": "github"
     },
     "improve-codebase-architecture": {
-      "source": "AntoniEntrepreneur/skills",
-      "sourceType": "github",
+      "computedHash": "d2899ea289ab43021d1aba18604f6c928fdfa1eba7ed83e09b025065617fce25",
       "skillPath": "skills/engineering/improve-codebase-architecture/SKILL.md",
-      "computedHash": "deadd44652a79d8c3e5ceaa50b93022f2d40663db0031b257ba8c2ea57d43697"
+      "source": "AntoniEntrepreneur/skills",
+      "sourceType": "github"
     },
     "mediumrare": {
-      "source": "AntoniEntrepreneur/skills",
-      "sourceType": "github",
+      "computedHash": "3a28a81f3dcbc6399afc6680784b7ffb405e5076cf3f32521fb82f65d320b69e",
       "skillPath": "skills/personal/mediumrare/SKILL.md",
-      "computedHash": "12e424bb9767b62d7c909936f0fa9db49b95e56be982af292fb79c757d2d2d73"
+      "source": "AntoniEntrepreneur/skills",
+      "sourceType": "github"
     },
     "pr": {
-      "source": "AntoniEntrepreneur/skills",
-      "sourceType": "github",
+      "computedHash": "49857f718b65c42d0087fc433356f2d5b88c1af5ec0a0c964af32cdceece82ce",
       "skillPath": "skills/engineering/pr/SKILL.md",
-      "computedHash": "6a54bf56a5d19f4f4d34aedb6f03cb5c5e1434ea768e7dc3b334e9c8b9833008"
+      "source": "AntoniEntrepreneur/skills",
+      "sourceType": "github"
     },
     "prototype": {
-      "source": "AntoniEntrepreneur/skills",
-      "sourceType": "github",
+      "computedHash": "57945889171c7cd7677771b554903769c63aa5cc4ede85ca958ce65d4a48ac86",
       "skillPath": "skills/engineering/prototype/SKILL.md",
-      "computedHash": "e3b5d14ead5d200688c8a3f7c726a994e7e0bc8877d6b49980c52cad1eb9402f"
+      "source": "AntoniEntrepreneur/skills",
+      "sourceType": "github"
     },
     "research": {
-      "source": "AntoniEntrepreneur/skills",
-      "sourceType": "github",
+      "computedHash": "f181439dd25300fca2144766b635f292208ce548d62d100cbe86fc040ace7a2c",
       "skillPath": "skills/engineering/research/SKILL.md",
-      "computedHash": "ac9774692cafd99683494c08872ed05ee3b219b670d0c6d2af63b1935ca642ca"
+      "source": "AntoniEntrepreneur/skills",
+      "sourceType": "github"
+    },
+    "setup-antoni-skills": {
+      "commit": "725bcd5599041580746a20e00315e257c75e4bde",
+      "computedHash": "facbf36ff9da6c9a48c8324b726f72117424c593a1ec0184d4c8ed8304cfde22",
+      "skillPath": "skills/personal/setup-antoni-skills/SKILL.md",
+      "source": "AntoniEntrepreneur/skills",
+      "sourceType": "github"
     },
     "setup-matt-pocock-skills": {
-      "source": "mattpocock/skills",
-      "sourceType": "github",
+      "computedHash": "",
       "skillPath": "skills/engineering/setup-matt-pocock-skills/SKILL.md",
-      "computedHash": "552b0f48b9fe054aa93c5d432fefbd7bd9645e3f2d20b4e22432453a81800b21"
+      "source": "mattpocock/skills",
+      "sourceType": "github"
+    },
+    "setup-sandcastle": {
+      "commit": "725bcd5599041580746a20e00315e257c75e4bde",
+      "computedHash": "7a637a470c54d67e78a3257bdc2ceaa91177cbc169342939f1be92cbd2d979ed",
+      "skillPath": "skills/personal/setup-sandcastle/SKILL.md",
+      "source": "AntoniEntrepreneur/skills",
+      "sourceType": "github"
     },
     "tdd": {
-      "source": "AntoniEntrepreneur/skills",
-      "sourceType": "github",
+      "computedHash": "cde83415759bf60e7ed39f11abd892bef9ac7a8e1f9a964fc5d85b05f29ce02f",
       "skillPath": "skills/engineering/tdd/SKILL.md",
-      "computedHash": "c3821dc1f0dc6892cb84106f112fb19ec144beac08b18372a4148a814218e1fc"
+      "source": "AntoniEntrepreneur/skills",
+      "sourceType": "github"
     },
     "to-spec": {
-      "source": "AntoniEntrepreneur/skills",
-      "sourceType": "github",
+      "computedHash": "54ec3aa2776441a647169a8ac61e57535dfb1eca22067f57757ec17262f10ff5",
       "skillPath": "skills/engineering/to-spec/SKILL.md",
-      "computedHash": "5115c86593e19b46160d60ffc96b65ed6ae5140f3a4ded43f162e47e3564e356"
+      "source": "AntoniEntrepreneur/skills",
+      "sourceType": "github"
     },
     "to-tickets": {
-      "source": "AntoniEntrepreneur/skills",
-      "sourceType": "github",
+      "computedHash": "552359dea1bf3c4aecb2ddf57ee81b7ae1a733077e05439bf86846c555d311a9",
       "skillPath": "skills/engineering/to-tickets/SKILL.md",
-      "computedHash": "a37dcde0a63b4ab9d6b46c7acd1cf445038dc40d9edc3920185d51f0cf2e800d"
+      "source": "AntoniEntrepreneur/skills",
+      "sourceType": "github"
     },
     "wayfinder": {
-      "source": "AntoniEntrepreneur/skills",
-      "sourceType": "github",
+      "computedHash": "23f4df6e27664e49a6b22571f1fe486572ae53b4b385e16bf27eb02c0e02ed32",
       "skillPath": "skills/engineering/wayfinder/SKILL.md",
-      "computedHash": "a7bc0c8f0085f9c8e5e35077fafb606418927aa359fb70b425f45fd05ec75aec"
+      "source": "AntoniEntrepreneur/skills",
+      "sourceType": "github"
     },
     "wizard": {
-      "source": "AntoniEntrepreneur/skills",
-      "sourceType": "github",
+      "computedHash": "841b937ee6d254272faed3655d99618d7f76d9ae503c8a8d0153793c52a4f6f2",
       "skillPath": "skills/engineering/wizard/SKILL.md",
-      "computedHash": "03782635870b074808329267ab6acb8f3c92b9611d684d7b086eaad5eff1990a"
+      "source": "AntoniEntrepreneur/skills",
+      "sourceType": "github"
     },
     "writing-for-agents": {
-      "source": "mattpocock/skills",
-      "sourceType": "github",
+      "computedHash": "",
       "skillPath": "skills/productivity/writing-for-agents/SKILL.md",
-      "computedHash": "95da47fc97af998e85b7d7e6d57b3ac76727c1e290cfe9ea09005aacb826959f"
+      "source": "mattpocock/skills",
+      "sourceType": "github"
     }
-  }
+  },
+  "version": 2
 }
