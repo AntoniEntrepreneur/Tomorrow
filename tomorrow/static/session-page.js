@@ -285,10 +285,23 @@ function restoreAutofilled(form, fieldNames) {
       return el;
     }
 
-    function showToast(message) {
+    function showToast(message, actionLabel, onAction) {
       hideToast();
       const el = getToastEl();
-      el.textContent = message;
+      el.textContent = "";
+      el.appendChild(document.createTextNode(message));
+      if (actionLabel && onAction) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "toast-action";
+        btn.textContent = actionLabel;
+        btn.addEventListener("click", event => {
+          event.stopPropagation();
+          hideToast();
+          onAction();
+        });
+        el.appendChild(btn);
+      }
       el.hidden = false;
       toastTimer = setTimeout(hideToast, TOAST_TIMEOUT_MS);
     }
@@ -1199,7 +1212,7 @@ function restoreAutofilled(form, fieldNames) {
     }
 
     let mutating = false;
-    async function mutate(path, payload) {
+    async function mutate(path, payload, onError) {
       if (mutating) return null;
       mutating = true;
       const submitButton = document.querySelector("#sheet button[type='submit']");
@@ -1212,7 +1225,11 @@ function restoreAutofilled(form, fieldNames) {
         });
         const data = await response.json();
         if (!response.ok) {
-          showSheetError(data.error || "Something went wrong.");
+          if (onError) {
+            onError(data);
+          } else {
+            showSheetError(data.error || "Something went wrong.");
+          }
           return null;
         }
         closeSheet();
@@ -1224,7 +1241,19 @@ function restoreAutofilled(form, fieldNames) {
       }
     }
 
-    function showSheetError(message) {
+    // Issue #179: a Flex refusal names the reason and, when one exists, the
+    // next free start -- offered as a one-click fix next to the message.
+    function showFitRefusal(data, retry) {
+      const message = (data && data.error) || "Something went wrong.";
+      const nextFreeStart = data && data.next_free_start;
+      if (state.sheetOpen) {
+        showSheetError(message, nextFreeStart, retry);
+      } else {
+        showToast(message, nextFreeStart ? "Place at " + nextFreeStart : null, nextFreeStart ? retry : null);
+      }
+    }
+
+    function showSheetError(message, nextFreeStart, onUseNextFreeStart) {
       const sheet = document.getElementById("sheet");
       const form = sheet.querySelector("form");
       if (!form) return;
@@ -1236,6 +1265,16 @@ function restoreAutofilled(form, fieldNames) {
       }
       el.textContent = message;
       el.hidden = false;
+      const existingFix = form.querySelector(".field-error-fix");
+      if (existingFix) existingFix.remove();
+      if (nextFreeStart && onUseNextFreeStart) {
+        const fixButton = document.createElement("button");
+        fixButton.type = "button";
+        fixButton.className = "ghost field-error-fix";
+        fixButton.textContent = "Place at " + nextFreeStart;
+        fixButton.addEventListener("click", onUseNextFreeStart);
+        el.insertAdjacentElement("afterend", fixButton);
+      }
     }
 
     async function loadSession() {
@@ -1348,7 +1387,9 @@ function restoreAutofilled(form, fieldNames) {
     async function placeFlexAt(itemId, start) {
       clearGapHover();
       state.armedFlexId = null;
-      await mutate("/api/place", { id: itemId, start: start });
+      await mutate("/api/place", { id: itemId, start: start }, data => {
+        showFitRefusal(data, () => placeFlexAt(itemId, data.next_free_start));
+      });
     }
 
     async function promoteChecklist(itemId, itemKind) {
