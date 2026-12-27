@@ -55,7 +55,7 @@ A Plan is a one-shot artifact for its day. Mid-day reshuffling is out of scope, 
 **Behavior to preserve**
 
 - To-dos never block Submit and do not carry over to the next Session.
-- Drop applies to Flex, Drafts and To-dos, never to Anchors. A Dropped item leaves no trace on the Plan.
+- Drop applies to Anchors, Flex, Drafts and To-dos. A Dropped item leaves no trace on the Plan. Drop and Reset show a toast naming what happened, with an Undo action.
 - Undo and Redo cover Session changes, including Drop and Reset, but never touch a written Plan.
 - Editing the library never changes a Plan already written.
 - The finished Plan scrolls as one page with nothing sticky. Checklists appear only in Pack & prep, below the timeline, not on timeline blocks.
