@@ -326,6 +326,10 @@ function restoreAutofilled(form, fieldNames) {
       showToast(message, { label: "Undo", onClick: () => mutate("/api/undo", {}) }, UNDO_TOAST_TIMEOUT_MS);
     }
 
+    function showDropToast(item, fallbackName) {
+      showUndoToast(`Dropped “${item ? item.name : fallbackName}”`);
+    }
+
     function setChromeEnabled() {
       if (!state.current) return;
       const blocked = sessionUndoBlocked();
@@ -1373,13 +1377,13 @@ function restoreAutofilled(form, fieldNames) {
       const item = findFlex(itemId);
       state.armedFlexId = state.armedFlexId === itemId ? null : state.armedFlexId;
       const data = await mutate("/api/drop", { kind: "flex", id: itemId });
-      if (data) showUndoToast(`Dropped “${item ? item.name : "Flex"}”`);
+      if (data) showDropToast(item, "Flex");
     }
 
     async function dropDraft(itemId) {
       const item = findDraft(itemId);
       const data = await mutate("/api/drop", { kind: "draft", id: itemId });
-      if (data) showUndoToast(`Dropped “${item ? item.name : "Draft"}”`);
+      if (data) showDropToast(item, "Draft");
     }
 
     async function placeFlexAt(itemId, start) {
@@ -1629,7 +1633,7 @@ function restoreAutofilled(form, fieldNames) {
     async function dropTodo(itemId) {
       const item = findTodo(itemId);
       const data = await mutate("/api/drop", { kind: "todo", id: itemId });
-      if (data) showUndoToast(`Dropped “${item ? item.name : "To-do"}”`);
+      if (data) showDropToast(item, "To-do");
     }
 
     document.getElementById("todos-tray").addEventListener("click", event => {
