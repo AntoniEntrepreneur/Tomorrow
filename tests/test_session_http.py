@@ -479,6 +479,8 @@ def test_static_clock_module_served_and_construction_shared_removed(tmp_path: Pa
 
 
 def test_static_serves_shared_stylesheet_and_bundled_fonts(tmp_path: Path) -> None:
+    """The local server serves the shared stylesheet and bundled fonts, and the page asks for no external one."""
+
     _write_defaults(tmp_path)
     server, thread = _start_server(tmp_path)
     try:

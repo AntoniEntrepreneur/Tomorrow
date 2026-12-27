@@ -128,6 +128,8 @@ def test_render_plan_has_no_prototype_switcher() -> None:
 
 
 def test_render_plan_embeds_fonts_and_requests_no_external_font() -> None:
+    """The Plan carries the shared fonts and block styles inline, contacting no font service."""
+
     html = render_plan(
         plan_date=date(2026, 8, 11),
         bounds=DayBounds(wake="06:30", sleep="23:00"),
@@ -140,8 +142,8 @@ def test_render_plan_embeds_fonts_and_requests_no_external_font() -> None:
     assert "Outfit" in html
     assert "DM Mono" in html
     assert "data:font/woff2;base64," in html
-    assert '.block.anchor' in html
-    assert '.block.flex' in html
+    assert ".block.anchor" in html
+    assert ".block.flex" in html
 
 
 def test_render_plan_shows_anchors_in_start_order() -> None:

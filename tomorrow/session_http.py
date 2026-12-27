@@ -73,8 +73,15 @@ def default_opener(request: Request) -> object:
 
 _default_opener = default_opener
 
-_PAGE_PATH = Path(__file__).parent / "static" / "session.html"
-_LIBRARY_PAGE_PATH = Path(__file__).parent / "static" / "library.html"
+_STATIC_DIR = Path(__file__).parent / "static"
+_PAGE_PATH = _STATIC_DIR / "session.html"
+_LIBRARY_PAGE_PATH = _STATIC_DIR / "library.html"
+_STATIC_ASSET_TYPES = {
+    "/static/session-page.js": "text/javascript; charset=utf-8",
+    "/static/session-state.js": "text/javascript; charset=utf-8",
+    "/static/clock.js": "text/javascript; charset=utf-8",
+    "/static/shared.css": "text/css; charset=utf-8",
+}
 
 
 def _checklist_kwargs(payload: dict) -> dict[str, object]:
@@ -198,24 +205,16 @@ class SessionHandler(BaseHTTPRequestHandler):
             body = _PAGE_PATH.read_bytes()
             self._send(200, "text/html; charset=utf-8", body)
             return
-        if path in {
-            "/static/session-page.js",
-            "/static/session-state.js",
-            "/static/clock.js",
-        }:
-            asset = Path(__file__).parent / "static" / Path(path).name
-            self._send(200, "text/javascript; charset=utf-8", asset.read_bytes())
-            return
-        if path == "/static/shared.css":
-            asset = Path(__file__).parent / "static" / "shared.css"
-            self._send(200, "text/css; charset=utf-8", asset.read_bytes())
+        if path in _STATIC_ASSET_TYPES:
+            asset = _STATIC_DIR / Path(path).name
+            self._send(200, _STATIC_ASSET_TYPES[path], asset.read_bytes())
             return
         if path.startswith("/static/fonts/") and path.endswith(".woff2"):
-            asset = Path(__file__).parent / "static" / "fonts" / Path(path).name
-            if asset.is_file():
-                self._send(200, "font/woff2", asset.read_bytes())
+            asset = _STATIC_DIR / "fonts" / Path(path).name
+            if not asset.is_file():
+                self.send_error(404)
                 return
-            self.send_error(404)
+            self._send(200, "font/woff2", asset.read_bytes())
             return
         if path == "/api/session":
             self._send_json(200, session_view(self.server.repo_root, **self._view_args()))
