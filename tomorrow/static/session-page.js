@@ -300,9 +300,6 @@ function restoreAutofilled(form, fieldNames) {
       document.getElementById("redo").disabled = blocked || !state.current.can_redo;
     }
 
-    // Every mutating request is funnelled through `withServerDown` so a network
-    // failure (the Session server isn't running) always surfaces the same
-    // lasting message instead of failing silently per call site.
     let pendingRetry = null;
     let sessionClosed = false;
 
@@ -316,6 +313,21 @@ function restoreAutofilled(form, fieldNames) {
       pendingRetry = retry;
       const el = document.getElementById("server-down");
       if (el) el.hidden = false;
+    }
+
+    // The one path every request goes through for a network failure: shows the
+    // lasting "server isn't running" message with `retry` wired to Retry, and
+    // returns null instead of a response so the caller's input is left intact.
+    async function fetchOrServerDown(path, options, retry) {
+      let response;
+      try {
+        response = await request(path, options);
+      } catch (networkError) {
+        showServerDown(retry);
+        return null;
+      }
+      hideServerDown();
+      return response;
     }
 
     function enterClosingState() {
@@ -1235,18 +1247,12 @@ function restoreAutofilled(form, fieldNames) {
       const submitButton = document.querySelector("#sheet button[type='submit']");
       if (submitButton) submitButton.disabled = true;
       try {
-        let response;
-        try {
-          response = await request(path, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(payload)
-          });
-        } catch (networkError) {
-          showServerDown(() => mutate(path, payload));
-          return null;
-        }
-        hideServerDown();
+        const response = await fetchOrServerDown(path, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        }, () => mutate(path, payload));
+        if (!response) return null;
         const data = await response.json();
         if (!response.ok) {
           showSheetError(data.error || "Something went wrong.");
@@ -2089,17 +2095,13 @@ function restoreAutofilled(form, fieldNames) {
       submitting = true;
       submitButton.disabled = true;
       submitButton.textContent = "Writing Plan…";
-      let response;
-      try {
-        response = await request("/api/submit", { method: "POST" });
-      } catch (networkError) {
+      const response = await fetchOrServerDown("/api/submit", { method: "POST" }, trySubmit);
+      if (!response) {
         submitting = false;
         submitButton.disabled = false;
         submitButton.textContent = SUBMIT_LABEL;
-        showServerDown(trySubmit);
         return;
       }
-      hideServerDown();
       if (response.status === 409) {
         const session = await response.json();
         render(session);
@@ -2122,14 +2124,10 @@ function restoreAutofilled(form, fieldNames) {
 
     document.getElementById("reset").addEventListener("click", async () => {
       if (sessionClosed) return;
-      let response;
-      try {
-        response = await request("/api/reset", { method: "POST" });
-      } catch (networkError) {
-        showServerDown(() => document.getElementById("reset").click());
-        return;
-      }
-      hideServerDown();
+      const response = await fetchOrServerDown(
+        "/api/reset", { method: "POST" }, () => document.getElementById("reset").click()
+      );
+      if (!response) return;
       render(await response.json());
     });
 
