@@ -25,6 +25,7 @@ from tomorrow.library import (
     suggest_activity,
 )
 from tomorrow.session import (
+    FlexDoesNotFitError,
     add_anchor,
     add_draft,
     add_flex,
@@ -350,6 +351,11 @@ class SessionHandler(BaseHTTPRequestHandler):
                 except KeyError as exc:
                     self._send_json(400, {"error": f"Item not found: {exc.args[0] if exc.args else ''}"})
                     return
+                except FlexDoesNotFitError as exc:
+                    self._send_json(
+                        400, {"error": str(exc), "next_free_start": exc.next_free_start}
+                    )
+                    return
                 except ValueError as exc:
                     self._send_json(400, {"error": str(exc)})
                     return
@@ -368,6 +374,9 @@ class SessionHandler(BaseHTTPRequestHandler):
                 )
             except KeyError as exc:
                 self._send_json(400, {"error": f"Item not found: {exc.args[0] if exc.args else ''}"})
+                return
+            except FlexDoesNotFitError as exc:
+                self._send_json(400, {"error": str(exc), "next_free_start": exc.next_free_start})
                 return
             except ValueError as exc:
                 self._send_json(400, {"error": str(exc)})
@@ -401,6 +410,9 @@ class SessionHandler(BaseHTTPRequestHandler):
                 )
             except KeyError as exc:
                 self._send_json(400, {"error": f"Item not found: {exc.args[0] if exc.args else ''}"})
+                return
+            except FlexDoesNotFitError as exc:
+                self._send_json(400, {"error": str(exc), "next_free_start": exc.next_free_start})
                 return
             except ValueError as exc:
                 self._send_json(400, {"error": str(exc)})
@@ -459,6 +471,9 @@ class SessionHandler(BaseHTTPRequestHandler):
                 )
             except KeyError as exc:
                 self._send_json(400, {"error": f"Item not found: {exc.args[0] if exc.args else ''}"})
+                return
+            except FlexDoesNotFitError as exc:
+                self._send_json(400, {"error": str(exc), "next_free_start": exc.next_free_start})
                 return
             except ValueError as exc:
                 self._send_json(400, {"error": str(exc)})

@@ -313,6 +313,151 @@ def validate_flex_placement(
     return True
 
 
+def flex_fits(
+    start: time,
+    duration: timedelta,
+    *,
+    bounds: DayBounds,
+    anchors: Sequence[Anchor],
+    other_flexes: Sequence[Flex],
+) -> bool:
+    """Whether a Flex of `duration` starting at `start` fits: within day
+    bounds, overlapping no Anchor and no other placed Flex. Touching edges
+    are allowed. This is the one fit check every placement route uses
+    (see docs/specs/176, Fit rule).
+    """
+
+    wake = parse_clock(bounds.wake)
+    sleep = parse_clock(bounds.sleep)
+    start_minutes = minutes_since_wake(start, wake=wake)
+    end_minutes = start_minutes + _occupied_minutes(duration)
+    sleep_minutes = minutes_since_wake(sleep, wake=wake)
+    if end_minutes > sleep_minutes:
+        return False
+
+    for anchor in anchors:
+        anchor_start = minutes_since_wake(anchor.start, wake=wake)
+        anchor_end = anchor_start + _anchor_occupied_minutes(anchor)
+        if start_minutes < anchor_end and end_minutes > anchor_start:
+            return False
+
+    for other in other_flexes:
+        if other.start is None:
+            continue
+        other_start = minutes_since_wake(other.start, wake=wake)
+        other_end = other_start + _occupied_minutes(other.duration)
+        if start_minutes < other_end and end_minutes > other_start:
+            return False
+
+    return True
+
+
+def describe_flex_fit_failure(
+    name: str,
+    start: time,
+    duration: timedelta,
+    *,
+    bounds: DayBounds,
+    anchors: Sequence[Anchor],
+    other_flexes: Sequence[Flex],
+) -> str:
+    """Name the first reason `name` placed at `start` for `duration` fails
+    `flex_fits`. Only meaningful when that check already failed.
+    """
+
+    wake = parse_clock(bounds.wake)
+    sleep = parse_clock(bounds.sleep)
+    start_minutes = minutes_since_wake(start, wake=wake)
+    end_minutes = start_minutes + _occupied_minutes(duration)
+    sleep_minutes = minutes_since_wake(sleep, wake=wake)
+    if end_minutes > sleep_minutes:
+        return f"'{name}' would run past sleep ({sleep.strftime('%H:%M')})."
+
+    for anchor in anchors:
+        anchor_start = minutes_since_wake(anchor.start, wake=wake)
+        anchor_end = anchor_start + _anchor_occupied_minutes(anchor)
+        if start_minutes < anchor_end and end_minutes > anchor_start:
+            return (
+                f"'{name}' overlaps Anchor '{anchor.name}' "
+                f"({anchor.start:%H:%M}\u2013{anchor.end:%H:%M})."
+            )
+
+    for other in other_flexes:
+        if other.start is None:
+            continue
+        other_start = minutes_since_wake(other.start, wake=wake)
+        other_end = other_start + _occupied_minutes(other.duration)
+        if start_minutes < other_end and end_minutes > other_start:
+            return (
+                f"'{name}' overlaps Flex '{other.name}' "
+                f"({other.start:%H:%M}\u2013{other.end:%H:%M})."
+            )
+
+    return f"'{name}' does not fit."
+
+
+def _time_from_wake_offset(minutes: int, *, wake: time) -> time:
+    combined = datetime.combine(date(2000, 1, 1), wake) + timedelta(minutes=minutes)
+    return combined.time()
+
+
+def find_next_free_start(
+    duration: timedelta,
+    *,
+    bounds: DayBounds,
+    anchors: Sequence[Anchor],
+    other_flexes: Sequence[Flex],
+    requested_start: time,
+) -> time | None:
+    """The next start fitting `duration`: the first at or after
+    `requested_start`, else the first in the day, else `None`.
+    """
+
+    wake = parse_clock(bounds.wake)
+    sleep = parse_clock(bounds.sleep)
+    sleep_minutes = minutes_since_wake(sleep, wake=wake)
+    need = _occupied_minutes(duration)
+
+    busy: list[tuple[int, int]] = []
+    for anchor in anchors:
+        start_minutes = minutes_since_wake(anchor.start, wake=wake)
+        busy.append((start_minutes, start_minutes + _anchor_occupied_minutes(anchor)))
+    for other in other_flexes:
+        if other.start is None:
+            continue
+        start_minutes = minutes_since_wake(other.start, wake=wake)
+        busy.append((start_minutes, start_minutes + _occupied_minutes(other.duration)))
+    busy.sort()
+
+    windows: list[tuple[int, int]] = []
+    cursor = 0
+    for busy_start, busy_end in busy:
+        if busy_start > cursor:
+            windows.append((cursor, busy_start))
+        cursor = max(cursor, busy_end)
+    if sleep_minutes > cursor:
+        windows.append((cursor, sleep_minutes))
+
+    requested_minutes = minutes_since_wake(requested_start, wake=wake)
+    earliest_any: int | None = None
+    earliest_at_or_after: int | None = None
+    for window_start, window_end in windows:
+        if window_end - window_start < need:
+            continue
+        if earliest_any is None or window_start < earliest_any:
+            earliest_any = window_start
+        candidate = max(window_start, requested_minutes)
+        if candidate + need <= window_end and (
+            earliest_at_or_after is None or candidate < earliest_at_or_after
+        ):
+            earliest_at_or_after = candidate
+
+    best = earliest_at_or_after if earliest_at_or_after is not None else earliest_any
+    if best is None:
+        return None
+    return _time_from_wake_offset(best, wake=wake)
+
+
 def finalize_plan(
     *,
     bounds: DayBounds,

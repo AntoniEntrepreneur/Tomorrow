@@ -43,6 +43,7 @@ from tomorrow.session import (
     edit_draft,
     edit_flex,
     drop_flex,
+    FlexDoesNotFitError,
     insert_activity_template,
     load_session,
     suggest_activity,
@@ -1533,7 +1534,7 @@ def test_wake_and_sleep_anchors_shift_independently_in_one_edit(tmp_path: Path) 
     assert wind_down["start"] == "22:45"
 
 
-def test_bounds_edit_repairs_every_offending_scheduled_item_against_final_pair(
+def test_bounds_edit_repairs_anchors_but_never_moves_a_placed_flex(
     tmp_path: Path,
 ) -> None:
     _write_defaults(tmp_path)
@@ -1557,15 +1558,15 @@ def test_bounds_edit_repairs_every_offending_scheduled_item_against_final_pair(
         tmp_path, output_dir=tmp_path / "Desktop",
         name="Early flex", duration_minutes=30, now=now
     )["flexes"][-1]["id"]
+    place_flex(
+        tmp_path, output_dir=tmp_path / "Desktop", item_id=early_flex, start="11:00", now=now
+    )
     late_flex = add_flex(
         tmp_path, output_dir=tmp_path / "Desktop",
-        name="Late flex", duration_minutes=60, now=now
+        name="Late flex", duration_minutes=30, now=now
     )["flexes"][-1]["id"]
     place_flex(
-        tmp_path, output_dir=tmp_path / "Desktop", item_id=early_flex, start="05:00", now=now
-    )
-    place_flex(
-        tmp_path, output_dir=tmp_path / "Desktop", item_id=late_flex, start="21:30", now=now
+        tmp_path, output_dir=tmp_path / "Desktop", item_id=late_flex, start="20:00", now=now
     )
     unplaced = add_flex(
         tmp_path, output_dir=tmp_path / "Desktop",
@@ -1579,7 +1580,8 @@ def test_bounds_edit_repairs_every_offending_scheduled_item_against_final_pair(
     assert next(item for item in view["anchors"] if item["id"] == early_anchor)["start"] == "07:00"
     assert next(item for item in view["anchors"] if item["name"] == "Inside")["start"] == "10:00"
     assert next(item for item in view["anchors"] if item["name"] == "Late anchor")["start"] == "20:00"
-    assert next(item for item in view["flexes"] if item["id"] == early_flex)["start"] == "07:00"
+    # Issue #179, Fit rule: changing day bounds never moves or unplaces a Flex.
+    assert next(item for item in view["flexes"] if item["id"] == early_flex)["start"] == "11:00"
     assert next(item for item in view["flexes"] if item["id"] == late_flex)["start"] == "20:00"
     assert next(item for item in view["flexes"] if item["id"] == unplaced)["start"] is None
 
@@ -1891,50 +1893,47 @@ def test_placing_flex_into_a_gap_flushes_and_clears_the_unplaced_blocker(
     assert view["blockers"] == []
 
 
-def test_placed_flex_that_does_not_fit_is_a_live_blocker(tmp_path: Path) -> None:
-    _write_defaults(tmp_path)
-    now = datetime(2026, 8, 10, 22, 0)
-    added = add_flex(tmp_path, output_dir=tmp_path / "Desktop", name="Deep work", duration_minutes=90, now=now)
-    item_id = added["flexes"][0]["id"]
-
-    view = place_flex(tmp_path, output_dir=tmp_path / "Desktop", item_id=item_id, start="22:00", now=now)
-    expected = finalize_plan(
-        bounds=DayBounds(wake="06:30", sleep="23:00"),
-        drafts=[],
-        anchors=[],
-        flexes=[
-            Flex(
-                name="Deep work",
-                duration=timedelta(minutes=90),
-                start=parse_clock("22:00"),
-            )
-        ],
-    )
-
-    assert view["blockers"] == [
-        describe_blocker(blocker) for blocker in expected.blockers
-    ]
-    assert view["blockers"]
-
-
-def test_changing_duration_flushes_and_can_clear_a_does_not_fit_blocker(
+def test_placing_a_flex_that_does_not_fit_is_refused_and_changes_nothing(
     tmp_path: Path,
 ) -> None:
     _write_defaults(tmp_path)
     now = datetime(2026, 8, 10, 22, 0)
     added = add_flex(tmp_path, output_dir=tmp_path / "Desktop", name="Deep work", duration_minutes=90, now=now)
     item_id = added["flexes"][0]["id"]
-    place_flex(tmp_path, output_dir=tmp_path / "Desktop", item_id=item_id, start="22:00", now=now)
+    before = json.loads((tmp_path / "data" / "session.json").read_text(encoding="utf-8"))
 
-    view = change_flex_duration(tmp_path, output_dir=tmp_path / "Desktop", item_id=item_id, duration_minutes=45, now=now)
+    with pytest.raises(FlexDoesNotFitError) as excinfo:
+        place_flex(tmp_path, output_dir=tmp_path / "Desktop", item_id=item_id, start="22:00", now=now)
+
+    assert str(excinfo.value) == "'Deep work' would run past sleep (23:00)."
+    assert excinfo.value.next_free_start == "06:30"
+    after = json.loads((tmp_path / "data" / "session.json").read_text(encoding="utf-8"))
+    assert after == before
+
+
+def test_changing_duration_is_refused_when_it_no_longer_fits(
+    tmp_path: Path,
+) -> None:
+    _write_defaults(tmp_path)
+    now = datetime(2026, 8, 10, 22, 0)
+    added = add_flex(tmp_path, output_dir=tmp_path / "Desktop", name="Deep work", duration_minutes=30, now=now)
+    item_id = added["flexes"][0]["id"]
+    place_flex(tmp_path, output_dir=tmp_path / "Desktop", item_id=item_id, start="22:00", now=now)
+    before = json.loads((tmp_path / "data" / "session.json").read_text(encoding="utf-8"))
+
+    with pytest.raises(FlexDoesNotFitError) as excinfo:
+        change_flex_duration(
+            tmp_path, output_dir=tmp_path / "Desktop", item_id=item_id, duration_minutes=90, now=now
+        )
+
+    assert str(excinfo.value) == "'Deep work' would run past sleep (23:00)."
+    assert excinfo.value.next_free_start == "06:30"
     document = json.loads(
         (tmp_path / "data" / "session.json").read_text(encoding="utf-8")
     )
-
-    assert document["flexes"][0]["duration_minutes"] == 45
+    assert document == before
+    assert document["flexes"][0]["duration_minutes"] == 30
     assert document["flexes"][0]["start"] == "22:00"
-    assert _without_kind(view["flexes"]) == document["flexes"]
-    assert view["blockers"] == []
 
 
 def test_changing_duration_unplaced_flex_leaves_it_unplaced(tmp_path: Path) -> None:
@@ -5310,7 +5309,7 @@ def test_demoted_flex_can_be_placed_into_the_remaining_gap(tmp_path: Path) -> No
     assert not any("Stretch" in blocker for blocker in placed["blockers"])
 
 
-def test_wake_repair_moves_collision_connected_anchor_and_flex_as_one_group(
+def test_wake_repair_shifts_anchor_but_leaves_clashing_flex_in_place(
     tmp_path: Path,
 ) -> None:
     _write_defaults(tmp_path)
@@ -5355,17 +5354,19 @@ def test_wake_repair_moves_collision_connected_anchor_and_flex_as_one_group(
     repaired_early = next(item for item in view["anchors"] if item["name"] == "Early")
     repaired_prep = next(item for item in view["flexes"] if item["name"] == "Prep")
     assert repaired_early["start"] == "09:00"
-    assert repaired_prep["start"] == "12:20"
+    # Issue #179, Fit rule: a placed Flex never moves just because an Anchor
+    # or day bounds changed, even when the shifted Anchor now clashes with it.
+    assert repaired_prep["start"] == "09:20"
     assert repaired_early["checklist_items"] == ["Keys"]
     assert repaired_prep["checklist_items"] == ["Bag"]
     assert next(item for item in view["anchors"] if item["name"] == "Later")["start"] == "15:00"
-    assert view["blockers"] == []
+    assert view["blockers"]
 
     fresh = session_view(tmp_path, output_dir=tmp_path / "Desktop", now=now)
-    assert next(item for item in fresh["flexes"] if item["name"] == "Prep")["start"] == "12:20"
+    assert next(item for item in fresh["flexes"] if item["name"] == "Prep")["start"] == "09:20"
 
 
-def test_sleep_repair_leaves_free_space_and_moves_connected_flex_group(
+def test_sleep_repair_shifts_anchor_but_leaves_clashing_flex_in_place(
     tmp_path: Path,
 ) -> None:
     _write_defaults(tmp_path)
@@ -5411,9 +5412,12 @@ def test_sleep_repair_leaves_free_space_and_moves_connected_flex_group(
     view = edit_bounds(tmp_path, output_dir=tmp_path / "Desktop", sleep="21:00", now=now)
 
     assert next(item for item in view["anchors"] if item["name"] == "Wind-down")["start"] == "20:45"
-    assert next(item for item in view["flexes"] if item["name"] == "Close-up")["start"] == "19:50"
+    # Issue #179, Fit rule: a placed Flex never moves just because an Anchor
+    # or day bounds changed, even when it now clashes with the shifted
+    # Anchor or runs past the new sleep.
+    assert next(item for item in view["flexes"] if item["name"] == "Close-up")["start"] == "20:50"
     assert next(item for item in view["flexes"] if item["name"] == "Reading")["start"] == "18:00"
-    assert view["blockers"] == []
+    assert view["blockers"]
 
 
 def test_overnight_bounds_repair_orders_after_midnight_and_is_one_undo_step(
