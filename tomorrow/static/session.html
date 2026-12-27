@@ -528,6 +528,59 @@
       display: none !important;
     }
 
+    .server-down {
+      position: fixed;
+      top: 0; left: 0; right: 0;
+      z-index: 1100;
+      background: var(--danger);
+      color: #2a1414;
+      padding: 0.75rem 1rem;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.75rem;
+      flex-wrap: wrap;
+      font-size: 0.85rem;
+      font-weight: 600;
+    }
+    .server-down[hidden] { display: none !important; }
+    .server-down code {
+      font-family: "IBM Plex Mono", monospace;
+      background: rgba(0, 0, 0, 0.18);
+      padding: 0.1rem 0.35rem;
+      border-radius: 4px;
+    }
+    .server-down button {
+      font: 700 0.8rem/1 "IBM Plex Sans", system-ui, sans-serif;
+      background: #2a1414;
+      color: var(--danger);
+      border: none;
+      border-radius: 8px;
+      padding: 0.4rem 0.75rem;
+      cursor: pointer;
+    }
+
+    .closing-state {
+      position: fixed;
+      inset: 0;
+      z-index: 1200;
+      background: var(--bg);
+      color: var(--ink);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 1.5rem;
+      gap: 0.6rem;
+    }
+    .closing-state[hidden] { display: none !important; }
+    .closing-state h1 {
+      font-family: "Syne", sans-serif;
+      font-size: 1.4rem;
+    }
+    .closing-state p { color: var(--muted); max-width: 26rem; }
+
     @keyframes toastSlideIn {
       from {
         transform: translateX(-50%) translateY(-100%);
@@ -616,6 +669,17 @@
   </div>
 
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <div id="server-down" class="server-down" role="alert" hidden>
+    <span>Session server isn't running. Run <code>uv run tomorrow</code> to start it.</span>
+    <button type="button" id="server-down-retry">Retry</button>
+  </div>
+
+  <div id="closing-state" class="closing-state" role="status" hidden>
+    <h1>Plan written</h1>
+    <p id="closing-state-message"></p>
+    <p>You can close this tab. Run <code>uv run tomorrow</code> again to reopen the Session.</p>
+  </div>
 
   <script type="module" src="/static/session-page.js"></script>
 </body>
