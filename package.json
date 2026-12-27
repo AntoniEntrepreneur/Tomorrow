@@ -10,13 +10,20 @@
   },
   "scripts": {
     "test": "npm run test:browser",
-    "test:browser": "node --test tests/browser/*.test.cjs"
+    "test:browser": "node --test tests/browser/*.test.cjs",
+    "sandcastle": "npx tsx .sandcastle/main.mts",
+    "postinstall": "patch-package"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "type": "module",
   "devDependencies": {
-    "playwright": "^1.64.1"
+    "patch-package": "^8.0.1",
+    "playwright": "^1.64.1",
+    "tsx": "^4.23.16"
+  },
+  "dependencies": {
+    "@ai-hero/sandcastle": "0.12.0"
   }
 }

@@ -10,3 +10,4 @@ test:
 
 lint:
 	uv run python -m compileall -q tomorrow tests
+include .sandcastle/sandcastle.mk

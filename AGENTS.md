@@ -1,13 +1,5 @@
-## Agent skills
-
-### Issue tracker
-
-Issues live as GitHub issues in this repo (AntoniEntrepreneur/Tomorrow), managed via the `gh` CLI. See `docs/agents/issue-tracker.md`.
-
-### Triage labels
-
-Default label vocabulary: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.
-
-### Domain docs
-
-Single-context layout — `CONTEXT.md` + `docs/adr/` at the repo root (created lazily as decisions accumulate). See `docs/agents/domain.md`.
+- **Layout** — [docs/agents/project-map.md](docs/agents/project-map.md) when locating packages or test roots.
+- **Domain language** — [CONTEXT.md](CONTEXT.md) before naming concepts; [docs/agents/domain.md](docs/agents/domain.md) for glossary and ADR consumption.
+- **Documentation** — [docs/agents/documentation.md](docs/agents/documentation.md) before writing a doc, docstring, or comment.
+- **Skills** — [docs/agents/skills.md](docs/agents/skills.md) before editing a skill under `.claude/skills/`.
+- **Issues** — [docs/agents/issue-tracker.md](docs/agents/issue-tracker.md) when creating, fetching, labelling, or closing GitHub issues; [docs/agents/labels.md](docs/agents/labels.md) when choosing a label to apply, or reading what one already applied commits you to.
