@@ -210,6 +210,8 @@ class SessionHandler(BaseHTTPRequestHandler):
             self._send(200, _STATIC_ASSET_TYPES[path], asset.read_bytes())
             return
         if path.startswith("/static/fonts/") and path.endswith(".woff2"):
+            # Fonts are the one open-ended asset route: taking only the file name
+            # keeps a crafted path inside the fonts folder.
             asset = _STATIC_DIR / "fonts" / Path(path).name
             if not asset.is_file():
                 self.send_error(404)

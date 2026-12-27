@@ -1,5 +1,6 @@
 import base64
 from datetime import date, datetime, time, timedelta
+from functools import cache
 from pathlib import Path
 import re
 from typing import Mapping, Sequence
@@ -28,20 +29,23 @@ PLAN_FILENAME = "🌅 Tomorrow Plan.html"
 _MARKER_PATTERN = re.compile(r'<meta name="tomorrow-plan" content="(\d{4}-\d{2}-\d{2})">')
 
 
+@cache
 def _embedded_shared_style() -> str:
-    """The shared tokens/block-styles CSS with its fonts embedded as data URIs.
+    """Return the shared stylesheet with every bundled font inlined as a data URI.
 
-    The Plan must stay a standalone file, so fonts can't be served from disk
-    the way the Session serves them.
+    The Plan must stay a standalone file, so it cannot link the fonts the way the
+    Session does. Cached because the fonts ship with the package and never change
+    while the app runs.
     """
 
-    css = _SHARED_CSS_PATH.read_text(encoding="utf-8")
-
     def _inline_font(match: re.Match[str]) -> str:
+        """Replace one relative font URL with that font's bytes, base64-encoded."""
+
         font_bytes = (_STATIC_DIR / "fonts" / match.group(1)).read_bytes()
         data = base64.b64encode(font_bytes).decode("ascii")
         return f'url("data:font/woff2;base64,{data}")'
 
+    css = _SHARED_CSS_PATH.read_text(encoding="utf-8")
     return _FONT_URL_PATTERN.sub(_inline_font, css)
 
 
