@@ -11,10 +11,12 @@ import uuid
 from tomorrow.defaults import DayBounds, load_defaults
 from tomorrow.domain import (
     Anchor,
+    AnchorOutOfBoundsBlocker,
     AnchorOverlapBlocker,
     Draft,
     FinalizeResult,
     Flex,
+    FlexDoesNotFitBlocker,
     PlanBlockedError,
     ToDo,
     compute_gaps,
@@ -1863,6 +1865,66 @@ def _with_checklist_kind(item: dict) -> dict:
     return view
 
 
+def _ids_by_identity(raw_items: Sequence[dict], objects: Sequence[object]) -> dict[int, str]:
+    """Map each domain object's `id()` to the raw item's stored id.
+
+    `objects` must be built from `raw_items` in the same order (as `_unpack`
+    does), so position lines the two up. Matching by Python object identity,
+    rather than by value, means duplicate-valued items are told apart.
+    """
+
+    return {id(obj): raw["id"] for raw, obj in zip(raw_items, objects)}
+
+
+def _rail_conflicts(
+    result: FinalizeResult, *, document: dict, anchors: Sequence[Anchor], flexes: Sequence[Flex]
+) -> list[dict]:
+    """Structured, rail-only conflicts: overlap, out-of-bounds, doesn't fit.
+
+    Only these three kinds are surfaced before Submit (an unplaced Flex or
+    an unfinished Draft is not "marked" -- its own column already says it
+    needs attention). Each entry carries a `kind`, a human `message` (the
+    existing `describe_blocker` text), and the `item_ids` of the Anchors or
+    Flexes involved. Ids never enter `tomorrow.domain` (ADR 0002): they are
+    attached here, by matching the exact objects `finalize_plan` returned
+    back to the raw session document via object identity.
+    """
+
+    anchor_ids = _ids_by_identity(document["anchors"], anchors)
+    flex_ids = _ids_by_identity(document["flexes"], flexes)
+
+    conflicts: list[dict] = []
+    for blocker in result.blockers:
+        if isinstance(blocker, AnchorOverlapBlocker):
+            conflicts.append(
+                {
+                    "kind": "anchor_overlap",
+                    "message": describe_blocker(blocker),
+                    "item_ids": [
+                        anchor_ids[id(blocker.first)],
+                        anchor_ids[id(blocker.second)],
+                    ],
+                }
+            )
+        elif isinstance(blocker, AnchorOutOfBoundsBlocker):
+            conflicts.append(
+                {
+                    "kind": "anchor_out_of_bounds",
+                    "message": describe_blocker(blocker),
+                    "item_ids": [anchor_ids[id(blocker.anchor)]],
+                }
+            )
+        elif isinstance(blocker, FlexDoesNotFitBlocker):
+            conflicts.append(
+                {
+                    "kind": "flex_does_not_fit",
+                    "message": describe_blocker(blocker),
+                    "item_ids": [flex_ids[id(blocker.flex)]],
+                }
+            )
+    return conflicts
+
+
 def session_view(
     repo_root: Path,
     *,
@@ -1875,6 +1937,7 @@ def session_view(
     result = finalize_plan(
         bounds=bounds, drafts=drafts, anchors=anchors, flexes=flexes, todos=todos
     )
+    conflicts = _rail_conflicts(result, document=document, anchors=anchors, flexes=flexes)
     desktop_conflict = describe_foreign_plan_file(output_dir=output_dir)
     undo = document.get("undo", {"past": [], "future": []})
     plan_date = date.fromisoformat(document["plan_date"])
@@ -1934,6 +1997,7 @@ def session_view(
         "flexes": [_with_checklist_kind(item) for item in document["flexes"]],
         "todos": document.get("todos", []),
         "gaps": gaps,
+        "conflicts": conflicts,
         "blockers": [describe_blocker(blocker) for blocker in result.blockers]
         + ([desktop_conflict] if desktop_conflict else []),
         "can_undo": bool(undo.get("past")),
