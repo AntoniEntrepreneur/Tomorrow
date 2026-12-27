@@ -73,7 +73,7 @@ A list of things to bring or do, attached to a Plan item and shown with that ite
 _Avoid_: Packing list, subtasks (unless they are literally checklist rows)
 
 **Drop**:
-An explicit decision to remove a Flex, Draft, or To-do from tomorrow so the Plan can finish honestly. The item is gone from the Plan — no not-today list, no note on the Plan. Undo can restore it until that step ages off the stack.
+An explicit decision to remove an Anchor, Flex, Draft, or To-do from tomorrow so the Plan can finish honestly. The item is gone from the Plan — no not-today list, no note on the Plan. Dropping shows a toast naming what was dropped and offers Undo, which can restore it until that step ages off the stack.
 _Avoid_: Defer, snooze, skip (unless we later define those)
 
 **Defaults**:

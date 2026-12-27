@@ -137,6 +137,7 @@ test("Fit validation displays in-app toast for oversized Flex and keeps Flex arm
   assert.equal(await flexChip.evaluate(el => el.classList.contains("armed")), true);
 
   const toast = page.locator("#toast");
+  const toastMessage = page.locator("#toast .toast-message");
 
   // 1. Click upper half of gap: should NOT dispatch POST /api/place, should show toast, and Flex remains armed
   const gapBox = await smallGap.boundingBox();
@@ -145,7 +146,7 @@ test("Fit validation displays in-app toast for oversized Flex and keeps Flex arm
   assert.equal(requests.filter(r => r.path === "/api/place").length, 0);
   assert.equal(await flexChip.evaluate(el => el.classList.contains("armed")), true);
   await toast.waitFor({ state: "visible" });
-  assert.equal(await toast.textContent(), "Gym Session (3h) does not fit in this gap (1h)");
+  assert.equal(await toastMessage.textContent(), "Gym Session (3h) does not fit in this gap (1h)");
 
   // 2. Test toast dismiss on click
   await toast.click();
@@ -159,7 +160,7 @@ test("Fit validation displays in-app toast for oversized Flex and keeps Flex arm
   assert.equal(requests.filter(r => r.path === "/api/place").length, 0);
   assert.equal(await flexChip.evaluate(el => el.classList.contains("armed")), true);
   await toast.waitFor({ state: "visible" });
-  assert.equal(await toast.textContent(), "Gym Session (3h) does not fit in this gap (1h)");
+  assert.equal(await toastMessage.textContent(), "Gym Session (3h) does not fit in this gap (1h)");
 
   // 4. Test toast auto-dismiss after timeout (~3s)
   await toast.waitFor({ state: "hidden", timeout: 4500 });

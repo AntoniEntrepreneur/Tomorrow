@@ -266,7 +266,15 @@ function restoreAutofilled(form, fieldNames) {
       const el = document.getElementById("toast");
       if (el) {
         el.hidden = true;
-        el.textContent = "";
+        const messageEl = el.querySelector(".toast-message");
+        if (messageEl) messageEl.textContent = "";
+        else el.textContent = "";
+        const actionEl = el.querySelector(".toast-action");
+        if (actionEl) {
+          actionEl.hidden = true;
+          actionEl.textContent = "";
+          actionEl.onclick = null;
+        }
       }
     }
 
@@ -279,18 +287,43 @@ function restoreAutofilled(form, fieldNames) {
         el.setAttribute("role", "status");
         el.setAttribute("aria-live", "polite");
         el.hidden = true;
+        el.innerHTML = '<span class="toast-message"></span><button type="button" class="toast-action" hidden></button>';
         el.addEventListener("click", hideToast);
         document.body.appendChild(el);
       }
       return el;
     }
 
-    function showToast(message) {
+    function showToast(message, action = null, timeoutMs = TOAST_TIMEOUT_MS) {
       hideToast();
       const el = getToastEl();
-      el.textContent = message;
+      const messageEl = el.querySelector(".toast-message");
+      if (messageEl) messageEl.textContent = message;
+      else el.textContent = message;
+      const actionEl = el.querySelector(".toast-action");
+      if (actionEl) {
+        if (action) {
+          actionEl.textContent = action.label;
+          actionEl.hidden = false;
+          actionEl.onclick = event => {
+            event.stopPropagation();
+            hideToast();
+            action.onClick();
+          };
+        } else {
+          actionEl.hidden = true;
+          actionEl.textContent = "";
+          actionEl.onclick = null;
+        }
+      }
       el.hidden = false;
-      toastTimer = setTimeout(hideToast, TOAST_TIMEOUT_MS);
+      toastTimer = setTimeout(hideToast, timeoutMs);
+    }
+
+    const UNDO_TOAST_TIMEOUT_MS = 6000;
+
+    function showUndoToast(message) {
+      showToast(message, { label: "Undo", onClick: () => mutate("/api/undo", {}) }, UNDO_TOAST_TIMEOUT_MS);
     }
 
     function setChromeEnabled() {
@@ -1337,12 +1370,16 @@ function restoreAutofilled(form, fieldNames) {
     }
 
     async function dropFlex(itemId) {
+      const item = findFlex(itemId);
       state.armedFlexId = state.armedFlexId === itemId ? null : state.armedFlexId;
-      await mutate("/api/drop", { kind: "flex", id: itemId });
+      const data = await mutate("/api/drop", { kind: "flex", id: itemId });
+      if (data) showUndoToast(`Dropped “${item ? item.name : "Flex"}”`);
     }
 
     async function dropDraft(itemId) {
-      await mutate("/api/drop", { kind: "draft", id: itemId });
+      const item = findDraft(itemId);
+      const data = await mutate("/api/drop", { kind: "draft", id: itemId });
+      if (data) showUndoToast(`Dropped “${item ? item.name : "Draft"}”`);
     }
 
     async function placeFlexAt(itemId, start) {
@@ -1590,7 +1627,9 @@ function restoreAutofilled(form, fieldNames) {
     });
 
     async function dropTodo(itemId) {
-      await mutate("/api/drop", { kind: "todo", id: itemId });
+      const item = findTodo(itemId);
+      const data = await mutate("/api/drop", { kind: "todo", id: itemId });
+      if (data) showUndoToast(`Dropped “${item ? item.name : "To-do"}”`);
     }
 
     document.getElementById("todos-tray").addEventListener("click", event => {
@@ -1676,7 +1715,9 @@ function restoreAutofilled(form, fieldNames) {
         event.preventDefault();
         const form = document.getElementById("edit-activity");
         const kind = (form && form.kind && form.kind.value) || (form && form.dataset.sourceKind) || "anchor";
-        await mutate("/api/edit", { kind: kind, id: dropActivityId, remove: true });
+        const name = (form && form.name && form.name.value) || "Item";
+        const data = await mutate("/api/edit", { kind: kind, id: dropActivityId, remove: true });
+        if (data) showUndoToast(`Dropped “${name}”`);
         return;
       }
       const removeId = event.target.dataset.remove;
@@ -2054,6 +2095,7 @@ function restoreAutofilled(form, fieldNames) {
     document.getElementById("reset").addEventListener("click", async () => {
       const response = await request("/api/reset", { method: "POST" });
       render(await response.json());
+      showUndoToast("Session reset");
     });
 
     document.getElementById("undo").addEventListener("click", () => {

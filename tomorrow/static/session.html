@@ -141,6 +141,14 @@
     }
     .chrome button.primary { background: var(--wick); color: #12161f; border-color: var(--wick); }
     .chrome button:disabled { opacity: 0.4; cursor: not-allowed; }
+    .chrome #reset {
+      background: transparent;
+      border-color: transparent;
+      color: rgba(230, 225, 212, 0.6);
+      margin-left: 0.5rem;
+      margin-right: auto;
+    }
+    .chrome #reset:hover { color: var(--ink); border-color: rgba(224,168,74,0.28); }
 
     .template-offer {
       display: flex;
@@ -508,6 +516,9 @@
       top: 1.25rem;
       left: 50%;
       transform: translateX(-50%);
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
       max-width: min(90vw, 26rem);
       width: max-content;
       background: var(--paper);
@@ -525,6 +536,23 @@
     }
 
     .toast[hidden] {
+      display: none !important;
+    }
+
+    .toast-action {
+      flex: none;
+      background: transparent;
+      border: 1px solid var(--wick);
+      color: var(--wick);
+      border-radius: 999px;
+      padding: 0.25rem 0.65rem;
+      font: 600 0.72rem/1 "IBM Plex Sans", system-ui, sans-serif;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      cursor: pointer;
+    }
+
+    .toast-action[hidden] {
       display: none !important;
     }
 
@@ -615,7 +643,10 @@
     <div class="sheet" id="sheet"></div>
   </div>
 
-  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden>
+    <span class="toast-message"></span>
+    <button type="button" class="toast-action" hidden></button>
+  </div>
 
   <script type="module" src="/static/session-page.js"></script>
 </body>

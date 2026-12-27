@@ -6,7 +6,7 @@ Primary source for the Session construction spec on [Night-before Session: local
 
 ## Verdict
 
-The running Plan is a **vertical day strip** (wake → sleep, proportional Gaps), the same shape as the morning Plan so Submit is not a visual translation. Adding a forgotten item is **type-first stamps** (Anchor / Flex / Draft), not a hunt for a Gap. Unplaced Flex stays **on screen** in a tray (or tools column) with Place / Shrink / Drop at any time. **Drop is Flex and Draft only**; an Anchor leaves by edit.
+The running Plan is a **vertical day strip** (wake → sleep, proportional Gaps), the same shape as the morning Plan so Submit is not a visual translation. Adding a forgotten item is **type-first stamps** (Anchor / Flex / Draft), not a hunt for a Gap. Unplaced Flex stays **on screen** in a tray (or tools column) with Place / Shrink / Drop at any time. **Drop is Flex and Draft only**; an Anchor leaves by edit. _Superseded on Drop: [Spec: Honest, full-width Session page (#176)](https://github.com/AntoniEntrepreneur/Tomorrow/issues/176) now allows Dropping an Anchor as any other item._
 
 ## Page structure
 
@@ -26,7 +26,7 @@ Domain jargon stays on this page (Anchor, Flex, Draft, Gap, Drop). The finished 
 | Edit | Tap the block (or Draft); inspector or sheet. Anchors included. |
 | Drop Flex | Tray or the item — gone, no not-today list |
 | Drop Draft | On the Draft — gone |
-| Drop Anchor | **No.** Anchors leave by edit, not Drop |
+| Drop Anchor | Superseded by [#176](https://github.com/AntoniEntrepreneur/Tomorrow/issues/176): Anchors can be Dropped like any other item, including from the form |
 
 ## Variants (for comparison only)
 
