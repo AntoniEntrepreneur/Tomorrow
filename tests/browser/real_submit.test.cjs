@@ -28,12 +28,7 @@ test("a real Submit against the real server writes the Plan with the Anchor just
   assert.equal(response.status(), 200);
 
   const planPath = path.join(outputDir, "🌅 Tomorrow Plan.html");
-  await assert.doesNotReject(async () => {
-    for (let attempt = 0; attempt < 50 && !fs.existsSync(planPath); attempt += 1) {
-      await new Promise(resolve => setTimeout(resolve, 20));
-    }
-    fs.accessSync(planPath);
-  });
+  assert.ok(fs.existsSync(planPath), `Plan was not written to ${planPath}`);
 
   const planHtml = fs.readFileSync(planPath, "utf-8");
   assert.match(planHtml, /Standup/);
