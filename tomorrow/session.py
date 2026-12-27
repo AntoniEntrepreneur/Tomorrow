@@ -336,14 +336,6 @@ def _commit(
     return session_view(repo_root, output_dir=output_dir, now=now, opener=opener)
 
 
-def _attached_checklist(
-    repo_root: Path, name: str, checklist: str | None | object
-) -> str | None:
-    if checklist is not _UNSET:
-        return checklist  # type: ignore[return-value]
-    return suggest_checklist(name, load_checklist_library(repo_root / "data"))
-
-
 def _clean_checklist_items(items: object) -> tuple[str, ...]:
     """Strip blank lines from typed one-time checklist rows.
 
@@ -818,6 +810,7 @@ def promote_draft(
     start: str | None = None,
     name: str | None = None,
     checklist: str | None | object = _UNSET,
+    checklist_items: object = _UNSET,
     output_dir: Path,
     now: datetime | None = None,
     opener: Callable[[Request], object] = default_weather_opener,
@@ -827,7 +820,9 @@ def promote_draft(
     resolved_name = draft["name"] if name is None else name.strip()
     if not resolved_name:
         raise ValueError("Draft name cannot be blank.")
-    attached = _attached_checklist(repo_root, resolved_name, checklist)
+    attached, items = _resolve_checklist(
+        repo_root, resolved_name, checklist=checklist, checklist_items=checklist_items
+    )
     source = draft.get("source")
 
     def mutate(current: dict) -> None:
@@ -841,6 +836,7 @@ def promote_draft(
             entry["start"] = start
             entry["duration_minutes"] = duration_minutes
             entry["checklist"] = attached
+            entry["checklist_items"] = list(items)
             if source is not None:
                 entry["source"] = source
             current["anchors"].append(entry)
@@ -849,6 +845,7 @@ def promote_draft(
             entry["duration_minutes"] = duration_minutes
             entry["start"] = start
             entry["checklist"] = attached
+            entry["checklist_items"] = list(items)
             if source is not None:
                 entry["source"] = source
             current["flexes"].append(entry)
