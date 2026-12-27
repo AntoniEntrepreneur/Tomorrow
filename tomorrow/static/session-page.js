@@ -224,10 +224,14 @@ function restoreAutofilled(form, fieldNames) {
       // free up (see domain.compute_gaps for the same rule server-side).
       // One that only runs past sleep (start still before it) stays on the
       // rail, marked -- its own cursor advance already clips the Gap after it.
+      // A Flex can drift past sleep too (a bounds edit never unplaces one,
+      // per the spec), but that's a "doesn't fit" conflict, not an
+      // out-of-bounds Anchor, so it stays inline rather than taking the
+      // "Outside day bounds" beyond-rail label.
       const within = [];
       const beyond = [];
       for (const item of occupied) {
-        if (toWakeMin(item.start, wakeClock) >= sleep) {
+        if (item.kind === "anchor" && toWakeMin(item.start, wakeClock) >= sleep) {
           beyond.push(item);
         } else {
           within.push(item);
