@@ -1,6 +1,6 @@
 /* Shared fonts, color tokens and block shapes for the Session and the Plan.
    The Session links this file; the Plan writes it inline with fonts embedded,
-   so it stays a standalone file. See docs/specs for the visual language. */
+   so it stays a standalone file. */
 
 @font-face {
   font-family: "Instrument Serif";
@@ -65,6 +65,8 @@
 }
 
 .block {
+  /* Session blocks are buttons, which would otherwise show a native border. */
+  border: none;
   border-radius: 8px;
 }
 
