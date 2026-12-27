@@ -443,9 +443,6 @@ class SessionHandler(BaseHTTPRequestHandler):
         if path == "/api/promote":
             payload = self._read_json()
             duration = payload.get("duration_minutes")
-            extra = {}
-            if "checklist" in payload:
-                extra["checklist"] = payload.get("checklist")
             try:
                 view = promote_draft(
                     self.server.repo_root,
@@ -454,7 +451,7 @@ class SessionHandler(BaseHTTPRequestHandler):
                     duration_minutes=int(duration) if duration is not None else None,
                     start=payload.get("start") or None,
                     name=payload.get("name"),
-                    **extra,
+                    **_checklist_kwargs(payload),
                     **self._view_args(),
                 )
             except KeyError as exc:

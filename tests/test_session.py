@@ -2434,6 +2434,28 @@ def test_promoting_a_draft_with_explicit_none_checklist_attaches_nothing(
     assert view["flexes"][0]["checklist"] is None
 
 
+def test_promoting_a_draft_with_typed_checklist_rows_keeps_them_as_literal_rows(
+    tmp_path: Path,
+) -> None:
+    _write_defaults(tmp_path)
+    now = datetime(2026, 8, 10, 22, 0)
+    added = add_draft(tmp_path, output_dir=tmp_path / "Desktop", name="Pack for trip", now=now)
+    draft_id = added["drafts"][0]["id"]
+
+    view = promote_draft(tmp_path, output_dir=tmp_path / "Desktop",
+        item_id=draft_id,
+        kind="flex",
+        duration_minutes=30,
+        checklist_items=["Passport", "Charger"],
+        now=now,
+    )
+
+    promoted = view["flexes"][0]
+    assert promoted["checklist"] is None
+    assert promoted["checklist_items"] == ["Passport", "Charger"]
+    assert promoted["checklist_kind"] == "literal"
+
+
 def test_promoting_a_draft_suggests_checklist_from_renamed_name(
     tmp_path: Path,
 ) -> None:
