@@ -1,6 +1,9 @@
 from datetime import datetime
 from http.client import HTTPConnection
+from io import BytesIO
 from pathlib import Path
+from typing import Callable
+from urllib.request import Request
 import json
 import threading
 import time
@@ -15,7 +18,7 @@ from tomorrow.session import (
     place_flex,
     session_view,
 )
-from tomorrow.session_http import bind_session_server
+from tomorrow.session_http import bind_session_server, default_opener
 
 
 def _write_defaults(repo_root: Path) -> None:
@@ -32,11 +35,17 @@ def _desktop_dir(tmp_path: Path) -> Path:
     return desktop
 
 
-def _start_server(tmp_path: Path, *, now: datetime | None = None):
+def _start_server(
+    tmp_path: Path,
+    *,
+    now: datetime | None = None,
+    opener: Callable[[Request], object] = default_opener,
+):
     server = bind_session_server(
         tmp_path,
         output_dir=_desktop_dir(tmp_path),
         now=now or datetime(2026, 8, 10, 22, 0),
+        opener=opener,
         port=0,
     )
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -441,7 +450,11 @@ def test_unplace_route_and_undo_redo_over_http(tmp_path: Path) -> None:
 
 def test_location_endpoint_persists_to_untracked_local_weather(tmp_path: Path) -> None:
     _write_defaults(tmp_path)
-    server, thread = _start_server(tmp_path)
+
+    def fake_opener(_request: Request) -> object:
+        return BytesIO(json.dumps({"address": {"city": "Warsaw"}}).encode("utf-8"))
+
+    server, thread = _start_server(tmp_path, opener=fake_opener)
     try:
         status, body = _http(
             server,
