@@ -105,7 +105,8 @@ function restoreAutofilled(form, fieldNames) {
       return entry ? (entry.items || []) : [];
     }
 
-    function checklistField(selectedId, selectedItems) {
+    function checklistField(selectedId, selectedItems, oneTimeRowsAllowed) {
+      const allowRows = oneTimeRowsAllowed !== false;
       const selected = selectedId || "";
       // A reference item carries no `checklist_items` of its own; its rows
       // editor is prefilled from the referenced Checklist's current rows so
@@ -120,9 +121,12 @@ function restoreAutofilled(form, fieldNames) {
         (entry.id === selected ? " selected" : "") + ">" +
         esc(entry.name) + "</option>"
       ).join("");
-      return '<label>Checklist <select name="checklist" data-checklist-select="1"' +
+      const select = '<label>Checklist <select name="checklist" data-checklist-select="1"' +
         (selected || rows ? ' data-touched="1"' : "") + ">" +
-        '<option value="">None</option>' + options + "</select></label>" +
+        '<option value="">None</option>' + options + "</select></label>";
+      if (!allowRows) return select;
+      // Reusable objects (Day Template entries) never carry one-time rows.
+      return select +
         '<label>One-time rows (one per line)<textarea name="checklist_items"' +
         (rows ? ' data-touched="1"' : "") + '>' + esc(rows) + "</textarea></label>";
     }
@@ -637,6 +641,7 @@ function restoreAutofilled(form, fieldNames) {
         '<p class="hint" id="promote-todo-hint" hidden>To-do needs nothing else — its note carries over if it has one.</p>' +
         checklistField("") +
         '<div class="actions"><button class="primary" type="submit">Promote</button>' +
+        '<button type="button" class="ghost" data-save-draft-name="' + esc(item.id) + '">Save name</button>' +
         '<button type="button" class="ghost" data-close>Cancel</button>' +
         '<button type="button" class="danger" data-drop-draft="' + esc(item.id) + '">Drop</button></div></form>'
       );
@@ -646,6 +651,7 @@ function restoreAutofilled(form, fieldNames) {
         setDurationMode(form, "end");
         form.end.value = suggestedEnd;
       }
+      form.name.addEventListener("input", () => markTouched(form, ["name"]));
       const kind = form.querySelector('[name="kind"]');
       kind.addEventListener("change", () => syncPromoteFields(form));
       syncPromoteFields(form);
@@ -668,7 +674,7 @@ function restoreAutofilled(form, fieldNames) {
     function syncPromoteFields(form) {
       const asFlex = form.kind.value === "flex";
       const asTodo = form.kind.value === "todo";
-      if (form.dataset.originalName !== undefined) {
+      if (form.dataset.originalName !== undefined && !isTouched(form, "name")) {
         form.name.value = asTodo ? form.dataset.originalName : form.dataset.strippedName;
       }
       form.start.required = !asFlex && !asTodo;
@@ -680,6 +686,7 @@ function restoreAutofilled(form, fieldNames) {
       document.getElementById("promote-flex-hint").hidden = !asFlex;
       document.getElementById("promote-todo-hint").hidden = !asTodo;
       if (form.checklist) form.checklist.closest("label").hidden = asTodo;
+      if (form.checklist_items) form.checklist_items.closest("label").hidden = asTodo;
       const row = form.querySelector(".row");
       if (row) row.hidden = asTodo;
       form.duration_minutes.required = !asTodo && form.dataset.durationMode !== "end";
@@ -979,7 +986,7 @@ function restoreAutofilled(form, fieldNames) {
         "<h2>" + (index === -1 ? "Add " : "Edit ") + (kind === "anchor" ? "Anchor" : "Flex") + "</h2>" +
         '<form id="template-entry" data-kind="' + kind + '" data-index="' + index + '">' +
         timing +
-        checklistField(entry.checklist) +
+        checklistField(entry.checklist, undefined, false) +
         '<div class="actions"><button class="primary" type="submit">Update</button>' +
         (index >= 0 && kind === "anchor" ? '<button type="button" class="ghost" id="template-make-flex" data-index="' + index + '">Make Flex</button>' : '') +
         (index >= 0 ? '<button type="button" class="danger" id="template-drop-entry" data-index="' + index + '" data-kind="' + kind + '">Drop</button>' : '') +
@@ -1697,6 +1704,13 @@ function restoreAutofilled(form, fieldNames) {
         await dropDraft(dropDraftId);
         return;
       }
+      const saveDraftNameId = event.target.dataset.saveDraftName;
+      if (saveDraftNameId) {
+        event.preventDefault();
+        const form = document.getElementById("promote-draft");
+        await mutate("/api/edit", { kind: "draft", id: saveDraftNameId, name: form.name.value });
+        return;
+      }
       const dropTodoId = event.target.dataset.dropTodo;
       if (dropTodoId) {
         event.preventDefault();
@@ -1924,6 +1938,7 @@ function restoreAutofilled(form, fieldNames) {
           if (duration === null) return;
           payload.duration_minutes = duration;
           payload.checklist = checklistPayload(form);
+          payload.checklist_items = checklistItemsPayload(form);
           if (form.kind.value === "anchor") payload.start = clockValue(form.start);
         }
         await mutate("/api/promote", payload);
