@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
+from itertools import combinations
 from typing import Sequence, Union
 
 from tomorrow.defaults import DayBounds
@@ -240,7 +241,13 @@ def _anchor_occupied_minutes(anchor: Anchor) -> int:
 
 
 def compute_gaps(*, bounds: DayBounds, anchors: Sequence[Anchor]) -> tuple[Gap, ...]:
-    """Return Gaps between wake/sleep and Anchors, in start order."""
+    """Return Gaps between wake/sleep and Anchors, in start order.
+
+    The cursor only ever advances: a short Anchor that ends before the
+    cursor already reached (because it sits inside a longer Anchor) must
+    not pull the cursor backwards, or the stretch still covered by the
+    longer Anchor would reopen as a false Gap.
+    """
 
     wake = parse_clock(bounds.wake)
     sleep = parse_clock(bounds.sleep)
@@ -248,11 +255,17 @@ def compute_gaps(*, bounds: DayBounds, anchors: Sequence[Anchor]) -> tuple[Gap, 
 
     gaps: list[Gap] = []
     cursor = wake
+    cursor_minutes = 0
     for anchor in ordered:
-        if minutes_since_wake(anchor.start, wake=wake) > minutes_since_wake(cursor, wake=wake):
+        start_minutes = minutes_since_wake(anchor.start, wake=wake)
+        end_minutes = start_minutes + _anchor_occupied_minutes(anchor)
+        if start_minutes > cursor_minutes:
             gaps.append(Gap(start=cursor, end=anchor.start))
-        cursor = anchor.end
-    if minutes_since_wake(sleep, wake=wake) > minutes_since_wake(cursor, wake=wake):
+        if end_minutes > cursor_minutes:
+            cursor = anchor.end
+            cursor_minutes = end_minutes
+    sleep_minutes = minutes_since_wake(sleep, wake=wake)
+    if sleep_minutes > cursor_minutes:
         gaps.append(Gap(start=cursor, end=sleep))
     return tuple(gaps)
 
@@ -346,12 +359,15 @@ def finalize_plan(
         if end_minutes > sleep_minutes:
             blockers.append(AnchorOutOfBoundsBlocker(anchor=anchor))
 
-    for first, second in zip(ordered_anchors, ordered_anchors[1:]):
-        first_end_minutes = minutes_since_wake(
-            first.start, wake=wake
-        ) + _anchor_occupied_minutes(first)
+    # Checked for every pair, not just neighbours in start order: a short
+    # Anchor nested inside a longer one can overlap an Anchor that starts
+    # even later, past the short one's own end.
+    for first, second in combinations(ordered_anchors, 2):
+        first_start_minutes = minutes_since_wake(first.start, wake=wake)
+        first_end_minutes = first_start_minutes + _anchor_occupied_minutes(first)
         second_start_minutes = minutes_since_wake(second.start, wake=wake)
-        if second_start_minutes < first_end_minutes:
+        second_end_minutes = second_start_minutes + _anchor_occupied_minutes(second)
+        if first_start_minutes < second_end_minutes and second_start_minutes < first_end_minutes:
             blockers.append(AnchorOverlapBlocker(first=first, second=second))
 
     gaps = compute_gaps(bounds=bounds, anchors=ordered_anchors)
