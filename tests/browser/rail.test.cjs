@@ -45,8 +45,10 @@ test("computeRowHeights shares available height by time, floors blocks/gaps, and
     { kind: "cluster", durationMin: 60, items: [{ durationMin: 60 }] },
     { kind: "gap", durationMin: 60 }
   ];
+  // Each row's share includes its separator, so the rendered heights plus
+  // those separators add up to exactly the height on offer.
   const heights = rail.computeRowHeights(rows, 400);
-  assert.deepEqual(heights, [200, 200]);
+  assert.deepEqual(heights, [200 - rail.ROW_GAP_PX, 200 - rail.ROW_GAP_PX]);
 
   // A row too short for its floor is pinned to it, and the scale for the
   // rows left free is recomputed from what remains of the budget.
@@ -54,8 +56,9 @@ test("computeRowHeights shares available height by time, floors blocks/gaps, and
     { kind: "cluster", durationMin: 5, items: [{ durationMin: 5 }] },
     { kind: "gap", durationMin: 60 }
   ], 100);
+  const tightBudget = 100 - 2 * rail.ROW_GAP_PX;
   assert.equal(tight[0], rail.BLOCK_FLOOR_PX);
-  assert.equal(tight[1], 60 * (100 - rail.BLOCK_FLOOR_PX) / 60);
+  assert.equal(tight[1], tightBudget - rail.BLOCK_FLOOR_PX);
 
   // When floors alone exceed the available height, the total legitimately
   // overflows it -- the rail is expected to scroll in that case.
@@ -68,9 +71,10 @@ test("computeRowHeights shares available height by time, floors blocks/gaps, and
   assert.ok(total > 10, "three floored blocks need more than the 10px on offer");
   overflowing.forEach(h => assert.equal(h, rail.BLOCK_FLOOR_PX));
 
-  // Even with ample height, a row never drops below the 45px/hour rate.
+  // However little height is on offer, the rail keeps at least 45px an hour
+  // -- the row's whole share, its separator included.
   const roomy = rail.computeRowHeights([{ kind: "gap", durationMin: 60 }], 1);
-  assert.ok(roomy[0] >= rail.HOUR_FLOOR_PX, "at least 45px an hour");
+  assert.ok(roomy[0] + rail.ROW_GAP_PX >= rail.HOUR_FLOOR_PX, "at least 45px an hour");
 
   // A multi-item cluster is tall enough that its shortest item still clears
   // the block floor once the row's height is split across the items' share

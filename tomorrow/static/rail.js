@@ -14,11 +14,16 @@ import { toMin, toClock, toWakeMin } from "./clock.js";
 export const HOUR_FLOOR_PX = 45;
 export const BLOCK_FLOOR_PX = 44;
 export const GAP_FLOOR_PX = 24;
-// The thin visual gap between rows is carved out of each row's own share
-// (not added on top of it), so the rail's total rendered height matches
-// the available height it was fit to -- see session-page.js's renderRail.
+// The thin visual gap below each row (its CSS margin-bottom in session.html,
+// which must match) is part of the row's own share of the rail, so the rail's
+// rendered total matches the height it was fit to. The 45px-an-hour rate is
+// therefore the rail's rate, separator included; the block and Gap floors are
+// not -- they are met by the row's rendered box, which is what gets clicked.
 export const ROW_GAP_PX = 3;
 const MIN_SCALE_PX_PER_MIN = HOUR_FLOOR_PX / 60;
+// How many block floors tall a cluster row's floor may grow to, for the sake
+// of its shortest item. The accepted trade-off for a very skewed cluster.
+const CLUSTER_FLOOR_CAP = 4;
 
 // Builds the rail's rows from a flat list of occupied items (Anchors and
 // placed Flex, tagged with `kind: "anchor" | "flex"`, `start`/`end` clock
@@ -98,34 +103,38 @@ export function buildRailRows(occupiedItems, bounds) {
   return rows;
 }
 
-function rowFloor(row, blockFloor, gapFloor) {
-  if (row.kind === "gap") return gapFloor;
-  if (row.beyond || row.items.length === 1) return blockFloor;
+// The least height a row's rendered box may take, whatever the time scale.
+function rowFloor(row) {
+  if (row.kind === "gap") return GAP_FLOOR_PX;
+  if (row.beyond || row.items.length === 1) return BLOCK_FLOOR_PX;
   // Tall enough that the shortest item in the cluster still clears the
-  // block floor once split proportionally among the cluster's minutes.
-  const neededScale = Math.max(...row.items.map(item => blockFloor / item.durationMin));
-  return Math.min(blockFloor * 4, neededScale * row.durationMin);
+  // block floor once split proportionally among the cluster's minutes,
+  // capped so that one very short item among long ones cannot demand a
+  // whole screen for its row.
+  const neededScale = Math.max(...row.items.map(item => BLOCK_FLOOR_PX / item.durationMin));
+  return Math.min(BLOCK_FLOOR_PX * CLUSTER_FLOOR_CAP, neededScale * row.durationMin);
 }
 
-// Shares `availableHeightPx` across rows by time -- never below a row's
-// floor, so when the floors alone exceed the available height the rail
-// grows past it and scrolls. Converges by an iterative fixed point: a row
-// whose floor would be missed at the current scale is pinned to its floor,
-// then the scale is recomputed for the rows left free.
-export function computeRowHeights(rows, availableHeightPx, options) {
-  const blockFloor = (options && options.blockFloor) || BLOCK_FLOOR_PX;
-  const gapFloor = (options && options.gapFloor) || GAP_FLOOR_PX;
-  const minScale = (options && options.minScale) || MIN_SCALE_PX_PER_MIN;
+// Shares `availableHeightPx` across rows by time, returning each row's own
+// rendered height -- never below its floor, so when the floors alone exceed
+// the available height the rail grows past it and scrolls. Converges by an
+// iterative fixed point: a row whose floor would be missed at the current
+// scale is pinned to its floor, then the scale is recomputed for the rows
+// left free. Each row is sized as a slot that includes its ROW_GAP_PX
+// separator, so the floors a slot must clear are a separator taller than the
+// floors the rendered boxes returned here meet.
+export function computeRowHeights(rows, availableHeightPx) {
+  const slotFloor = row => rowFloor(row) + ROW_GAP_PX;
 
   const fixed = new Set();
   for (;;) {
-    const used = rows.reduce((sum, row) => sum + (fixed.has(row) ? rowFloor(row, blockFloor, gapFloor) : 0), 0);
+    const used = rows.reduce((sum, row) => sum + (fixed.has(row) ? slotFloor(row) : 0), 0);
     const free = rows.filter(row => !fixed.has(row));
     const freeMinutes = free.reduce((sum, row) => sum + row.durationMin, 0);
-    const scale = Math.max(minScale, freeMinutes ? (availableHeightPx - used) / freeMinutes : 0);
-    const tooSmall = free.filter(row => row.durationMin * scale < rowFloor(row, blockFloor, gapFloor));
+    const scale = Math.max(MIN_SCALE_PX_PER_MIN, freeMinutes ? (availableHeightPx - used) / freeMinutes : 0);
+    const tooSmall = free.filter(row => row.durationMin * scale < slotFloor(row));
     if (!tooSmall.length) {
-      return rows.map(row => fixed.has(row) ? rowFloor(row, blockFloor, gapFloor) : row.durationMin * scale);
+      return rows.map(row => (fixed.has(row) ? slotFloor(row) : row.durationMin * scale) - ROW_GAP_PX);
     }
     tooSmall.forEach(row => fixed.add(row));
   }
@@ -154,7 +163,7 @@ export function computeHourTicks(rows, heights, bounds) {
         ticks.push({ offsetPx, clock: toClock(toMin(wakeClock) + minute) });
       }
     }
-    y += height;
+    y += height + ROW_GAP_PX;
   }
   return ticks;
 }

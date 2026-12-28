@@ -96,3 +96,22 @@ test("overlapping Anchors are drawn side by side on the rail, not stacked", asyn
 
   await page.close();
 });
+
+// Issue #185, story 32: a short item is pinned to its floor, and the floor is
+// the height the owner actually sees and clicks -- not that height minus the
+// separator drawn between rows.
+test("a ten-minute Anchor's block is still drawn at least 44px tall", async () => {
+  const { browser, baseUrl } = env;
+  const page = await browser.newPage();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(baseUrl);
+  await page.locator("#stamp-anchor").waitFor();
+
+  await addAnchor(page, { name: "Pills", start: "20:00", duration: 10 });
+  const block = page.locator('[data-kind="anchor"]', { hasText: "Pills" });
+  await block.waitFor();
+  const box = await block.boundingBox();
+  assert.ok(box.height >= 44, `a 10-minute Anchor is ${box.height}px tall, at least 44px`);
+
+  await page.close();
+});

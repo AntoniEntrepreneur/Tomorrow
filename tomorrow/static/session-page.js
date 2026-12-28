@@ -2,7 +2,7 @@
 import { request, state } from "./session-state.js";
 import { fetchActivitySuggestion } from "./session-state.js";
 import { clockLabel, endClock, fmtDur, isNextDay, toClock, toMin, toWakeMin } from "./clock.js";
-import { buildRailRows, computeRowHeights, computeHourTicks, ROW_GAP_PX } from "./rail.js";
+import { buildRailRows, computeRowHeights, computeHourTicks } from "./rail.js";
 
 const TIMING_FIELDS = ["start", "duration_minutes", "end"];
 const SUGGESTIBLE_FIELDS = ["checklist", "checklist_items", ...TIMING_FIELDS];
@@ -178,10 +178,12 @@ function restoreAutofilled(form, fieldNames) {
     // page, which would make this circular -- so there a fixed budget
     // stands in, as in the #175 prototype's own narrow-window fallback.
     const RAIL_NARROW_HEIGHT_PX = 640;
+    // An element's height with its own margins, which the rail cannot use.
     function outerHeightPx(el) {
       const style = getComputedStyle(el);
       return el.offsetHeight + parseFloat(style.marginTop || 0) + parseFloat(style.marginBottom || 0);
     }
+    // Pixels the rail can share out, measured from the centre column.
     function railAvailableHeightPx() {
       if (window.innerWidth < 1080) return RAIL_NARROW_HEIGHT_PX;
       const area = document.querySelector(".area-centre");
@@ -189,7 +191,9 @@ function restoreAutofilled(form, fieldNames) {
       if (!area || !rail) return RAIL_NARROW_HEIGHT_PX;
       let used = 0;
       for (const child of area.children) {
-        if (child !== rail) used += outerHeightPx(child);
+        // A hidden sibling (the Day Template editor and offer, most of the
+        // time) still has margins, and they take no space from the rail.
+        if (child !== rail && child.offsetHeight > 0) used += outerHeightPx(child);
       }
       // The rail's own margin takes space from the same budget too.
       const railStyle = getComputedStyle(rail);
@@ -463,10 +467,7 @@ function restoreAutofilled(form, fieldNames) {
       const rows = railRows(session);
       const heights = computeRowHeights(rows, railAvailableHeightPx());
       const rowsHtml = rows.map((row, index) => {
-        // The visual gap between rows is carved out of the row's own share
-        // (its CSS margin-bottom), not added on top of it, so the rendered
-        // total matches the available height it was fit to (issue #185).
-        const h = Math.max(0, heights[index] - ROW_GAP_PX);
+        const h = heights[index];
         if (row.kind === "gap") {
           const armed = state.armedFlexId ? " armed" : "";
           const cta = state.armedFlexId ? "Place here" : "Place Flex";
@@ -1217,7 +1218,7 @@ function restoreAutofilled(form, fieldNames) {
       const heights = computeRowHeights(rows, railAvailableHeightPx());
 
       const rowsHtml = rows.map((row, index) => {
-        const h = Math.max(0, heights[index] - ROW_GAP_PX);
+        const h = heights[index];
         if (row.kind === "gap") {
           const armed = state.templateArmedFlex ? " armed" : "";
           const cta = state.templateArmedFlex ? "Place here" : "Place Flex";
