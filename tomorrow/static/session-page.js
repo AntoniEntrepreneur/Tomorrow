@@ -734,7 +734,10 @@ function openUnsavedForm(key) {
         '<span class="cta">' + cta + "</span></button>";
     }
 
-    document.getElementById("armed-bar-cancel").addEventListener("click", () => {
+    // Shared by the armed bar's Cancel button and Esc (user story 57): Esc
+    // closes the innermost thing open, so an armed Flex is only disarmed
+    // once no dialog and no form are open.
+    function disarmFlex() {
       if (state.templateMode) {
         state.templateArmedFlex = null;
         if (state.templateDraft) renderTemplateEntries();
@@ -742,7 +745,13 @@ function openUnsavedForm(key) {
         state.armedFlexId = null;
         if (state.current) render(state.current);
       }
-    });
+    }
+
+    function isFlexArmed() {
+      return state.templateMode ? !!state.templateArmedFlex : !!state.armedFlexId;
+    }
+
+    document.getElementById("armed-bar-cancel").addEventListener("click", disarmFlex);
 
     function renderRail(session) {
       clearGapHover();
@@ -865,6 +874,7 @@ function openUnsavedForm(key) {
 
     function describeFocusable(el) {
       if (!el || el === document.body || el === document.documentElement) return null;
+      if (el.id) return "#" + CSS.escape(el.id);
       const parts = [];
       for (const attr of RERENDER_FOCUS_ATTRS) {
         if (el.hasAttribute(attr)) parts.push("[" + attr + '="' + CSS.escape(el.getAttribute(attr)) + '"]');
@@ -1080,7 +1090,32 @@ function openUnsavedForm(key) {
       return window.matchMedia("(min-width: 1080px)").matches;
     }
 
+    // Closing a form or dialog returns focus to its opener, or to the
+    // nearest remaining item if the opener is gone (user story 56). A
+    // re-render replaces the whole DOM subtree, so the opener node itself
+    // is never still around; its descriptor is matched against the fresh
+    // nodes instead.
+    let sheetOpenerDescriptor = null;
+
+    function focusNearestRemaining() {
+      const candidate = document.querySelector(
+        "[data-blocker-item], .flex-chip, .draft-chip, .todo-chip"
+      );
+      if (candidate) {
+        candidate.focus();
+        return;
+      }
+      for (const id of ["stamp-anchor", "stamp-flex", "stamp-draft", "stamp-todo", "submit"]) {
+        const el = document.getElementById(id);
+        if (el) {
+          el.focus();
+          return;
+        }
+      }
+    }
+
     function openSheet(html, kind, isPicker) {
+      sheetOpenerDescriptor = describeFocusable(document.activeElement);
       captureUnsavedFromOpenForm();
       const sheet = document.getElementById("sheet");
       sheet.innerHTML = html;
@@ -1117,6 +1152,14 @@ function openUnsavedForm(key) {
       state.sheetOpen = false;
       state.sheetKind = null;
       setChromeEnabled();
+      const descriptor = sheetOpenerDescriptor;
+      sheetOpenerDescriptor = null;
+      const opener = descriptor && document.querySelector(descriptor);
+      if (opener) {
+        opener.focus();
+      } else {
+        focusNearestRemaining();
+      }
     }
 
     function durationFields(start, durationMin, startLabelId) {
@@ -2740,22 +2783,66 @@ function openUnsavedForm(key) {
       }
     });
 
+    // Single letters are ignored in inputs, text areas, selects, editable
+    // content and open dialogs (acceptance criterion; stories 16, 58).
     function isTypingTarget(target) {
-      return !!(target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA"));
+      return !!(target && (
+        target.tagName === "INPUT" ||
+        target.tagName === "TEXTAREA" ||
+        target.tagName === "SELECT" ||
+        target.isContentEditable
+      ));
     }
 
     function isAnyDialogOpen() {
-      return document.getElementById("library-picker").open;
+      return Array.prototype.some.call(document.querySelectorAll("dialog"), dialog => dialog.open);
     }
 
     document.addEventListener("keydown", event => {
       if (sessionClosed) return;
-      if (event.key === "Escape" && state.sheetOpen) {
-        closeSheet();
-        return;
-      }
       const key = event.key.toLowerCase();
       const modifier = event.metaKey || event.ctrlKey;
+      // Cmd/Ctrl+Enter saves the open form when focus is inside it, and
+      // otherwise Submits (acceptance criterion; story 28). Undo and Redo
+      // keep their own keys below.
+      if (modifier && event.key === "Enter") {
+        const sheet = document.getElementById("sheet");
+        const openForm = state.sheetOpen && sheet.contains(event.target)
+          ? event.target.closest("form")
+          : null;
+        if (openForm) {
+          event.preventDefault();
+          openForm.requestSubmit();
+          return;
+        }
+        if (!state.templateMode) {
+          event.preventDefault();
+          trySubmit();
+        }
+        return;
+      }
+      // Esc closes an open dialog, then the form, then disarms (acceptance
+      // criterion; story 57): each press backs out one layer.
+      if (event.key === "Escape") {
+        if (isAnyDialogOpen()) {
+          if (document.getElementById("library-picker").open) {
+            closeLibraryPicker();
+            return;
+          }
+          if (state.sheetOpen) {
+            closeSheet();
+            return;
+          }
+        }
+        if (state.sheetOpen) {
+          closeSheet();
+          return;
+        }
+        if (isFlexArmed()) {
+          disarmFlex();
+        }
+        return;
+      }
       if (!modifier) {
         if (state.sheetOpen || isAnyDialogOpen()) return;
         if (isTypingTarget(event.target)) return;
