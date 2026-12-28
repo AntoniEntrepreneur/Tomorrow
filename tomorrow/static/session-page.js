@@ -486,14 +486,12 @@ function restoreAutofilled(form, fieldNames) {
       const tray = document.getElementById("tray");
       if (!unplaced.length) {
         tray.classList.add("empty");
-        tray.innerHTML =
-          '<div class="tray-label">Unplaced Flex — Place / Change Duration / Drop any time</div>' +
-          "<div>No unplaced Flex.</div>";
+        tray.innerHTML = "No unplaced Flex.";
         return;
       }
       tray.classList.remove("empty");
       tray.innerHTML =
-        '<div class="tray-label">Unplaced Flex — Place / Change Duration / Drop any time</div>' +
+        '<p class="tray-hint">Place / Change Duration / Drop any time</p>' +
         '<div class="tray-chips">' + unplaced.map(item =>
           '<div class="flex-chip' + (state.armedFlexId === item.id ? " armed" : "") +
           (blocked ? " blocked" : "") +
@@ -521,7 +519,6 @@ function restoreAutofilled(form, fieldNames) {
       }
       list.classList.remove("empty");
       list.innerHTML =
-        '<div class="drafts-label">Drafts</div>' +
         drafts.map(item =>
           '<div class="draft-chip' + (blocked ? " blocked" : "") + '" tabindex="-1" data-blocker-item="' +
           esc(item.id) + '">' +
@@ -542,14 +539,12 @@ function restoreAutofilled(form, fieldNames) {
       const tray = document.getElementById("todos-tray");
       if (!todos.length) {
         tray.classList.add("empty");
-        tray.innerHTML =
-          '<div class="tray-label">To-dos — sometime tomorrow, no time needed</div>' +
-          "<div>No To-dos.</div>";
+        tray.innerHTML = "No To-dos.";
         return;
       }
       tray.classList.remove("empty");
       tray.innerHTML =
-        '<div class="tray-label">To-dos — sometime tomorrow, no time needed</div>' +
+        '<p class="tray-hint">Sometime tomorrow, no time needed</p>' +
         '<div class="tray-chips">' + todos.map(item =>
           '<div class="todo-chip" data-edit-todo="' + esc(item.id) + '">' +
           '<span class="name">' + esc(item.name) + "</span>" +
@@ -1258,9 +1253,7 @@ function restoreAutofilled(form, fieldNames) {
       const totalCount = flexes.length + daily.length;
       if (!totalCount) {
         tray.classList.add("empty");
-        tray.innerHTML =
-          '<div class="tray-label">Unplaced Flex & Daily Activities — Place / Change Duration / Drop any time</div>' +
-          "<div>No unplaced Flex or Daily Activities.</div>";
+        tray.innerHTML = "No unplaced Flex or Daily Activities.";
         return;
       }
       tray.classList.remove("empty");
@@ -1295,7 +1288,7 @@ function restoreAutofilled(form, fieldNames) {
       });
 
       tray.innerHTML =
-        '<div class="tray-label">Unplaced Flex & Daily Activities — Place / Change Duration / Drop any time</div>' +
+        '<p class="tray-hint">Place / Change Duration / Drop any time</p>' +
         '<div class="tray-chips">' + flexChips.concat(dailyChips).join("") + '</div>';
     }
 
@@ -1438,6 +1431,7 @@ function restoreAutofilled(form, fieldNames) {
         const template = await response.json();
         document.querySelector(".kicker").textContent = "Day Template";
         document.getElementById("plan-date").textContent = template.name || "New Template";
+        document.getElementById("flexcol-heading").textContent = "Unplaced Flex & Daily Activities";
         document.getElementById("weather").textContent = "Reusable template · changes stay in template mode";
         const strip = document.getElementById("weather-hourly-strip");
         if (strip) { strip.hidden = true; strip.innerHTML = ""; }
@@ -1460,7 +1454,6 @@ function restoreAutofilled(form, fieldNames) {
         state.templateArmedFlex = null;
         document.body.classList.add("template-mode");
         renderTemplateEntries();
-        document.querySelector(".stamps").hidden = false;
         document.getElementById("template-offer").hidden = true;
         document.getElementById("submit").hidden = true;
         document.getElementById("undo").hidden = true;
