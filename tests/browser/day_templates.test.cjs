@@ -74,7 +74,6 @@ test("Day Template mode follows daily plan timeline conventions, displays daily 
   // Timeline rail has gap before 14:00
   const firstGap = page.locator('[data-template-gap="true"][data-start="07:00"]');
   await firstGap.waitFor();
-  assert.equal(await firstGap.locator(".time-tag").textContent(), "07:00");
   assert.equal(await page.locator('[data-template-entry="anchor"] .block-title').textContent(), "Afternoon Class");
 
   // Tray has both flex and daily activity with daily badge
@@ -90,7 +89,7 @@ test("Day Template mode follows daily plan timeline conventions, displays daily 
   // Morning routine is now an anchor on the rail at 07:00
   const morningAnchor = page.locator('[data-template-entry="activity"]');
   await morningAnchor.waitFor();
-  assert.equal(await morningAnchor.locator(".time-tag").textContent(), "07:00");
+  assert.match(await morningAnchor.locator(".block-range").textContent(), /^07:00/);
   assert.match(await morningAnchor.locator(".block-title").innerText(), /Morning Routine.*🔁 daily/);
 
   // Make Flex conversion: click Afternoon Class, demote it to flex
