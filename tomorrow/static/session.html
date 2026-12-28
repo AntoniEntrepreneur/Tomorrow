@@ -295,7 +295,7 @@
     .rail-wrap::before {
       content: "";
       position: absolute;
-      left: 1.15rem; top: 0; bottom: 0; width: 3px;
+      left: 3.15rem; top: 0; bottom: 0; width: 3px;
       background: linear-gradient(var(--wick), transparent 96%);
       border-radius: 2px;
     }
@@ -340,7 +340,7 @@
       color: var(--wick);
     }
     .block .time-tag, .gap .time-tag {
-      position: absolute; left: -3.4rem; width: 3rem; text-align: right;
+      position: absolute; left: -3.4rem; width: 2.85rem; text-align: right;
       font-family: var(--font-mono); font-size: 0.68rem; color: var(--muted);
     }
     .block .time-tag { top: 0.65rem; }
@@ -543,22 +543,28 @@
       display: none !important;
     }
 
-    .block.anchor.overlap {
-      border: 2px dashed var(--danger) !important;
-      box-shadow: 0 0 8px rgba(224, 74, 74, 0.4);
+    /* Overlapping items share one row, side by side (issue #185, story 4). */
+    .cluster-row {
       position: relative;
+      display: flex;
+      margin-bottom: 0.3rem;
     }
-    .block.anchor.overlap::after {
-      content: "⚠️ Overlap";
-      position: absolute;
-      top: 0.35rem;
-      right: 0.5rem;
-      font-size: 0.68rem;
-      font-weight: 600;
-      color: var(--danger);
-      background: rgba(224, 74, 74, 0.15);
-      padding: 0.15rem 0.35rem;
-      border-radius: 4px;
+    .cluster-row .time-tag {
+      position: absolute; left: -3.4rem; width: 2.85rem; text-align: right;
+      font-family: var(--font-mono); font-size: 0.68rem; color: var(--muted);
+      top: 0.65rem;
+    }
+    .cluster-lanes {
+      display: flex;
+      gap: 0.3rem;
+      flex: 1;
+      min-width: 0;
+    }
+    .cluster-lanes .block {
+      flex: 1 1 0;
+      min-width: 0;
+      height: 100%;
+      margin-bottom: 0;
     }
 
     .toast {
