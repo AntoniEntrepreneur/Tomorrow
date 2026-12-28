@@ -754,6 +754,7 @@ function openUnsavedForm(key) {
       }
     }
 
+    // Whether a Flex is armed for placement in whichever mode is showing.
     function isFlexArmed() {
       return state.templateMode ? !!state.templateArmedFlex : !!state.armedFlexId;
     }
@@ -879,6 +880,8 @@ function openUnsavedForm(key) {
       "data-blocker-item", "data-template-action", "data-source", "data-index", "data-kind"
     ];
 
+    // A selector that finds `el` again after its subtree is replaced, or null
+    // when nothing about it is stable enough to match on.
     function describeFocusable(el) {
       if (!el || el === document.body || el === document.documentElement) return null;
       if (el.id) return "#" + CSS.escape(el.id);
@@ -890,6 +893,7 @@ function openUnsavedForm(key) {
       return el.tagName.toLowerCase() + parts.join("");
     }
 
+    // The focused row and every scrollable column's offset, before a render.
     function captureRerenderFocus() {
       const descriptor = describeFocusable(document.activeElement);
       const scroll = RERENDER_SCROLL_CONTAINERS.map(sel => {
@@ -899,6 +903,7 @@ function openUnsavedForm(key) {
       return { descriptor, scroll };
     }
 
+    // Puts back what captureRerenderFocus took, on the freshly rendered nodes.
     function restoreRerenderFocus(captured) {
       const applyScroll = () => {
         for (const [sel, top] of captured.scroll) {
@@ -1111,6 +1116,9 @@ function openUnsavedForm(key) {
     // nodes instead.
     let sheetOpenerDescriptor = null;
 
+    // The first item still on the page, in document order, preferring a real
+    // item over the page chrome, so that focus lands somewhere a planner can
+    // carry on from rather than on <body>.
     function focusNearestRemaining() {
       const candidate = document.querySelector(
         "[data-blocker-item], .flex-chip, .draft-chip, .todo-chip"
@@ -2828,8 +2836,18 @@ function openUnsavedForm(key) {
       ));
     }
 
+    // Whether any native modal dialog (the form host or a picker) is open.
     function isAnyDialogOpen() {
       return Array.prototype.some.call(document.querySelectorAll("dialog"), dialog => dialog.open);
+    }
+
+    // The form inside the open form host that `target` sits in, or null when
+    // no form is open or focus is outside it. Cmd/Ctrl+Enter saves that form
+    // and otherwise Submits (story 28).
+    function focusedFormInSheet(target) {
+      if (!state.sheetOpen) return null;
+      const sheet = document.getElementById("sheet");
+      return sheet.contains(target) ? target.closest("form") : null;
     }
 
     document.addEventListener("keydown", event => {
@@ -2840,10 +2858,7 @@ function openUnsavedForm(key) {
       // otherwise Submits (acceptance criterion; story 28). Undo and Redo
       // keep their own keys below.
       if (modifier && event.key === "Enter") {
-        const sheet = document.getElementById("sheet");
-        const openForm = state.sheetOpen && sheet.contains(event.target)
-          ? event.target.closest("form")
-          : null;
+        const openForm = focusedFormInSheet(event.target);
         if (openForm) {
           event.preventDefault();
           openForm.requestSubmit();
@@ -2856,23 +2871,16 @@ function openUnsavedForm(key) {
         return;
       }
       // Esc closes an open dialog, then the form, then disarms (acceptance
-      // criterion; story 57): each press backs out one layer.
+      // criterion; story 57): each press backs out one layer. The Library
+      // picker is the only dialog that is not the form host, so it comes
+      // first; the form host covers both its wide inline and its narrow
+      // dialog rendering.
       if (event.key === "Escape") {
-        if (isAnyDialogOpen()) {
-          if (document.getElementById("library-picker").open) {
-            closeLibraryPicker();
-            return;
-          }
-          if (state.sheetOpen) {
-            closeSheet();
-            return;
-          }
-        }
-        if (state.sheetOpen) {
+        if (document.getElementById("library-picker").open) {
+          closeLibraryPicker();
+        } else if (state.sheetOpen) {
           closeSheet();
-          return;
-        }
-        if (isFlexArmed()) {
+        } else if (isFlexArmed()) {
           disarmFlex();
         }
         return;
