@@ -765,6 +765,49 @@ def test_edit_flex_rename_and_checklist_allowed_while_clashing(tmp_path: Path) -
         _stop_server(server, thread)
 
 
+def test_edit_flex_rename_with_unchanged_duration_allowed_while_clashing(
+    tmp_path: Path,
+) -> None:
+    """Issue #179: the page sends the unchanged duration with every Flex edit,
+    so a rename that moves and resizes nothing must still be allowed even when
+    the Flex already clashes."""
+    _write_defaults(tmp_path)
+    now = datetime(2026, 8, 10, 22, 0)
+    flex_view = add_flex(
+        tmp_path, output_dir=_desktop_dir(tmp_path), name="Read", duration_minutes=60, now=now
+    )
+    item_id = flex_view["flexes"][0]["id"]
+    place_flex(tmp_path, output_dir=_desktop_dir(tmp_path), item_id=item_id, start="07:45", now=now)
+    add_anchor(
+        tmp_path,
+        output_dir=_desktop_dir(tmp_path),
+        name="Standup",
+        start="08:00",
+        duration_minutes=30,
+        now=now,
+    )
+
+    server, thread = _start_server(tmp_path, now=now)
+    try:
+        status, body = _http(
+            server,
+            "POST",
+            "/api/edit",
+            payload={
+                "kind": "flex",
+                "id": item_id,
+                "name": "Reading time",
+                "duration_minutes": 60,
+            },
+        )
+        assert status == 200
+        renamed = next(f for f in body["flexes"] if f["id"] == item_id)
+        assert renamed["name"] == "Reading time"
+        assert renamed["start"] == "07:45"
+    finally:
+        _stop_server(server, thread)
+
+
 def test_convert_todo_to_flex_refusal_over_http(tmp_path: Path) -> None:
     """Issue #179: converting a To-do into a Flex that does not fit is refused,
     and the To-do stays a To-do."""

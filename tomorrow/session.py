@@ -1405,12 +1405,20 @@ def edit_activity(
         new_name = name if name is not None and name.strip() != "" else item["name"]
 
         if kind == source_kind:
-            if kind == "flex" and (start is not None or duration_minutes is not None):
+            if kind == "flex":
                 final_start = start if start is not None else item.get("start")
                 final_duration = (
                     duration_minutes if duration_minutes is not None else item["duration_minutes"]
                 )
-                if final_start:
+                # The fit check runs only on a request that moves or resizes the
+                # item (spec #176, Fit rule): renaming or re-checklisting a Flex
+                # that already clashes stays allowed, and the page sends the
+                # unchanged duration with every edit.
+                moves_or_resizes = (
+                    final_start != item.get("start")
+                    or final_duration != item["duration_minutes"]
+                )
+                if final_start and moves_or_resizes:
                     _ensure_flex_fits(
                         current,
                         name=new_name,
