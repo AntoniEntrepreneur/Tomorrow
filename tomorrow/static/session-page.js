@@ -691,9 +691,7 @@ function restoreAutofilled(form, fieldNames) {
       form.dataset.durationMode = mode;
       const durationLabel = form.querySelector("#duration-label");
       const endLabel = form.querySelector("#end-label");
-      if (durationLabel) durationLabel.classList.toggle("is-derived", asEnd);
       if (durationLabel) durationLabel.classList.toggle("is-authoritative", !asEnd);
-      if (endLabel) endLabel.classList.toggle("is-derived", !asEnd);
       if (endLabel) endLabel.classList.toggle("is-authoritative", asEnd);
       if (form.duration_minutes) form.duration_minutes.required = !asEnd;
       if (form.end) form.end.required = asEnd;
@@ -1120,9 +1118,7 @@ function restoreAutofilled(form, fieldNames) {
           const end = activityForm.elements.end;
           const start = activityForm.elements.start.value;
           const asEnd = activityForm.dataset.durationMode === "end";
-          document.getElementById("activity-duration-label").classList.toggle("is-derived", asEnd);
           document.getElementById("activity-duration-label").classList.toggle("is-authoritative", !asEnd);
-          document.getElementById("activity-end-label").classList.toggle("is-derived", !asEnd);
           document.getElementById("activity-end-label").classList.toggle("is-authoritative", asEnd);
           if (!start) return;
           if (asEnd && end.value) {
