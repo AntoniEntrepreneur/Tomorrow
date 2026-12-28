@@ -10,6 +10,10 @@ export const state = {
   sheetKind: null,
   armedFlexId: null,
   latestSuggestRequest: 0,
+  // Unsaved form input kept in memory, keyed by the form that would save it:
+  // "item:<id>", "new:<kind>" or "bounds:<which>" (session-page.js). Never
+  // persisted to the server or across a page reload (user stories 14-17).
+  unsaved: {},
   // Set the first time Submit is pressed. Drives the lasting blocker list:
   // nothing shows before a Submit attempt, and it resets once the list
   // reaches zero so the page is back to its pre-Submit state.

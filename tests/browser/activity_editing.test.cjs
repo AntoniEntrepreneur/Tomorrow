@@ -192,6 +192,9 @@ test("Unified activity edit modal displays Type selector, toggles fields dynamic
   assert.equal(await page.locator('#edit-activity input[name="start"]').inputValue(), "09:00");
   assert.equal(await page.locator('#edit-activity input[name="duration_minutes"]').inputValue(), "60");
 
+  // Cancel no longer discards (#187): switch back to Flex first so this
+  // never-saved Type change leaves nothing kept for step 5 to restore.
+  await page.locator('#edit-activity select[name="kind"]').selectOption("flex");
   await page.locator('#edit-activity button[data-close]').click();
   await page.locator("#sheet-backdrop.open").waitFor({ state: "detached" });
 
