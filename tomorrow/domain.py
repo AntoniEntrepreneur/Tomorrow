@@ -409,7 +409,10 @@ def describe_blocker(blocker: Blocker) -> str:
     """Human-readable summary of a blocker, for CLI/adapter output only."""
 
     if isinstance(blocker, DraftUnfinishedBlocker):
-        return f"Draft '{blocker.draft.name}' is not yet promoted to an Anchor or Flex."
+        return (
+            f"Draft '{blocker.draft.name}' is not yet resolved: promote it to an "
+            "Anchor, Flex or To-do, or Drop it."
+        )
     if isinstance(blocker, AnchorOverlapBlocker):
         return (
             f"Anchor '{blocker.first.name}' ({blocker.first.start:%H:%M}\u2013"

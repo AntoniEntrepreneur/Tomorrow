@@ -13,10 +13,13 @@ from tomorrow.domain import (
     Anchor,
     AnchorOutOfBoundsBlocker,
     AnchorOverlapBlocker,
+    DegenerateDayBoundsBlocker,
     Draft,
+    DraftUnfinishedBlocker,
     FinalizeResult,
     Flex,
     FlexDoesNotFitBlocker,
+    FlexUnplacedBlocker,
     PlanBlockedError,
     ToDo,
     compute_gaps,
@@ -1922,6 +1925,93 @@ def _rail_conflicts(
     return conflicts
 
 
+def _blocker_entries(
+    result: FinalizeResult,
+    *,
+    document: dict,
+    anchors: Sequence[Anchor],
+    flexes: Sequence[Flex],
+    drafts: Sequence[Draft],
+    desktop_conflict: str | None,
+) -> list[dict]:
+    """Every blocker, structured, for the lasting list shown after a blocked Submit.
+
+    Unlike `_rail_conflicts` (amber, rail-only, shown before Submit), this
+    covers every kind that can block Submit -- including an unfinished Draft,
+    an unplaced Flex, a degenerate day and a foreign Plan file -- so the
+    persistent list can name and link to each one. A page-level problem (a
+    foreign Plan file) carries no `item_ids`; there is nothing on the page to
+    scroll to.
+    """
+
+    anchor_ids = _ids_by_identity(document["anchors"], anchors)
+    flex_ids = _ids_by_identity(document["flexes"], flexes)
+    draft_ids = _ids_by_identity(document["drafts"], drafts)
+
+    entries: list[dict] = []
+    for blocker in result.blockers:
+        if isinstance(blocker, AnchorOverlapBlocker):
+            entries.append(
+                {
+                    "kind": "anchor_overlap",
+                    "message": describe_blocker(blocker),
+                    "item_ids": [
+                        anchor_ids[id(blocker.first)],
+                        anchor_ids[id(blocker.second)],
+                    ],
+                }
+            )
+        elif isinstance(blocker, AnchorOutOfBoundsBlocker):
+            entries.append(
+                {
+                    "kind": "anchor_out_of_bounds",
+                    "message": describe_blocker(blocker),
+                    "item_ids": [anchor_ids[id(blocker.anchor)]],
+                }
+            )
+        elif isinstance(blocker, FlexDoesNotFitBlocker):
+            entries.append(
+                {
+                    "kind": "flex_does_not_fit",
+                    "message": describe_blocker(blocker),
+                    "item_ids": [flex_ids[id(blocker.flex)]],
+                }
+            )
+        elif isinstance(blocker, FlexUnplacedBlocker):
+            entries.append(
+                {
+                    "kind": "flex_unplaced",
+                    "message": describe_blocker(blocker),
+                    "item_ids": [flex_ids[id(blocker.flex)]],
+                }
+            )
+        elif isinstance(blocker, DraftUnfinishedBlocker):
+            entries.append(
+                {
+                    "kind": "draft_unfinished",
+                    "message": describe_blocker(blocker),
+                    "item_ids": [draft_ids[id(blocker.draft)]],
+                }
+            )
+        elif isinstance(blocker, DegenerateDayBoundsBlocker):
+            entries.append(
+                {
+                    "kind": "degenerate_day_bounds",
+                    "message": describe_blocker(blocker),
+                    "item_ids": [],
+                }
+            )
+    if desktop_conflict:
+        entries.append(
+            {
+                "kind": "foreign_plan_file",
+                "message": desktop_conflict,
+                "item_ids": [],
+            }
+        )
+    return entries
+
+
 def session_view(
     repo_root: Path,
     *,
@@ -1997,6 +2087,14 @@ def session_view(
         "conflicts": conflicts,
         "blockers": [describe_blocker(blocker) for blocker in result.blockers]
         + ([desktop_conflict] if desktop_conflict else []),
+        "blocker_entries": _blocker_entries(
+            result,
+            document=document,
+            anchors=anchors,
+            flexes=flexes,
+            drafts=drafts,
+            desktop_conflict=desktop_conflict,
+        ),
         "can_undo": bool(undo.get("past")),
         "can_redo": bool(undo.get("future")),
         "weather": weather_forecast,
