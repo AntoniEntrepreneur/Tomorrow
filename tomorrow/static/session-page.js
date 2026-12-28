@@ -2723,10 +2723,10 @@ function openUnsavedForm(key) {
           } else {
             sheetAddFlex();
           }
-        } else if (key === "d") {
+        } else if (key === "d" && !state.templateMode) {
           event.preventDefault();
           sheetAddDraft();
-        } else if (key === "t") {
+        } else if (key === "t" && !state.templateMode) {
           event.preventDefault();
           sheetAddTodo();
         }
