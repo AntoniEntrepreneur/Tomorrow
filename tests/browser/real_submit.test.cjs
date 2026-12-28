@@ -27,6 +27,10 @@ test("a real Submit against the real server writes the Plan with the Anchor just
   const response = await submitResponse;
   assert.equal(response.status(), 200);
 
+  await page.locator("#closing-state").waitFor();
+  assert.match(await page.locator("#closing-state-message").textContent(), /is written/);
+  assert.equal(await page.locator("#server-down").isHidden(), true);
+
   const planPath = path.join(outputDir, "🌅 Tomorrow Plan.html");
   assert.ok(fs.existsSync(planPath), `Plan was not written to ${planPath}`);
 
