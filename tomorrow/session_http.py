@@ -81,6 +81,7 @@ _STATIC_ASSET_TYPES = {
     "/static/session-page.js": "text/javascript; charset=utf-8",
     "/static/session-state.js": "text/javascript; charset=utf-8",
     "/static/clock.js": "text/javascript; charset=utf-8",
+    "/static/rail.js": "text/javascript; charset=utf-8",
     "/static/shared.css": "text/css; charset=utf-8",
 }
 

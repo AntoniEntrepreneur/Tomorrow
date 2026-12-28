@@ -1,7 +1,8 @@
 
 import { request, state } from "./session-state.js";
 import { fetchActivitySuggestion } from "./session-state.js";
-import { clockLabel, endClock, fmtDur, isNextDay, toClock, toMin, toWakeMin } from "./clock.js";
+import { clockLabel, endClock, fmtDur, toClock, toMin, toWakeMin } from "./clock.js";
+import { buildRailRows, computeRowHeights, computeHourTicks } from "./rail.js";
 
 const TIMING_FIELDS = ["start", "duration_minutes", "end"];
 const SUGGESTIBLE_FIELDS = ["checklist", "checklist_items", ...TIMING_FIELDS];
@@ -170,8 +171,34 @@ function restoreAutofilled(form, fieldNames) {
       applyActivitySuggestion(form, suggestion);
     }
 
-    function heightPx(durationMin, total, floor) {
-      return Math.max(floor, Math.round((durationMin / Math.max(total, 1)) * 520));
+    // The rail's available height is whatever the centre column leaves once
+    // its other children (the heading, + Anchor, wake/sleep caps, the
+    // Day Template editor/offer when shown) take their share. Below 1080px
+    // the centre column has no fixed height of its own -- it grows with the
+    // page, which would make this circular -- so there a fixed budget
+    // stands in, as in the #175 prototype's own narrow-window fallback.
+    const RAIL_NARROW_HEIGHT_PX = 640;
+    // An element's height with its own margins, which the rail cannot use.
+    function outerHeightPx(el) {
+      const style = getComputedStyle(el);
+      return el.offsetHeight + parseFloat(style.marginTop || 0) + parseFloat(style.marginBottom || 0);
+    }
+    // Pixels the rail can share out, measured from the centre column.
+    function railAvailableHeightPx() {
+      if (window.innerWidth < 1080) return RAIL_NARROW_HEIGHT_PX;
+      const area = document.querySelector(".area-centre");
+      const rail = document.getElementById("rail");
+      if (!area || !rail) return RAIL_NARROW_HEIGHT_PX;
+      let used = 0;
+      for (const child of area.children) {
+        // A hidden sibling (the Day Template editor and offer, most of the
+        // time) still has margins, and they take no space from the rail.
+        if (child !== rail && child.offsetHeight > 0) used += outerHeightPx(child);
+      }
+      // The rail's own margin takes space from the same budget too.
+      const railStyle = getComputedStyle(rail);
+      used += parseFloat(railStyle.marginTop || 0) + parseFloat(railStyle.marginBottom || 0);
+      return Math.max(0, area.clientHeight - used);
     }
 
     // Short rail labels for each conflict kind session_view reports (see
@@ -194,9 +221,10 @@ function restoreAutofilled(form, fieldNames) {
       return map;
     }
 
+    // Row-building itself (gaps, overlap clustering into lanes, sizing) is
+    // the pure rail.js module (issue #185); this just shapes the Session's
+    // Anchors/Flex into the flat occupied-item list that module expects.
     function railRows(session) {
-      const wakeClock = session.bounds.wake;
-      const sleep = toWakeMin(session.bounds.sleep, wakeClock);
       const conflicts = conflictsByItemId(session);
       const tagConflicts = item => {
         item.conflicts = conflicts[item.id] || [];
@@ -220,55 +248,8 @@ function restoreAutofilled(form, fieldNames) {
         end: endClock(item.start, item.duration_minutes),
         checklist: item.checklist,
         source: item.source
-      }))).sort((a, b) => toWakeMin(a.start, wakeClock) - toWakeMin(b.start, wakeClock));
-
-      // An Anchor whose start itself falls at or past sleep sits entirely
-      // outside day bounds; drawn beyond the rail's end rather than inline,
-      // so it cannot reopen a false Gap across the time it doesn't really
-      // free up (see domain.compute_gaps for the same rule server-side).
-      // One that only runs past sleep (start still before it) stays on the
-      // rail, marked -- its own cursor advance already clips the Gap after it.
-      // A Flex can drift past sleep too (a bounds edit never unplaces one,
-      // per the spec), but that's a "doesn't fit" conflict, not an
-      // out-of-bounds Anchor, so it stays inline rather than taking the
-      // "Outside day bounds" beyond-rail label.
-      const within = [];
-      const beyond = [];
-      for (const item of occupied) {
-        if (item.kind === "anchor" && toWakeMin(item.start, wakeClock) >= sleep) {
-          beyond.push(item);
-        } else {
-          within.push(item);
-        }
-      }
-
-      const rows = [];
-      let cursor = 0;
-      for (const item of within) {
-        const start = toWakeMin(item.start, wakeClock);
-        if (start > cursor) {
-          rows.push({
-            kind: "gap",
-            start: toClock(toMin(wakeClock) + cursor),
-            end: item.start,
-            durationMin: start - cursor
-          });
-        }
-        rows.push(item);
-        cursor = Math.max(cursor, toWakeMin(item.end, wakeClock));
-      }
-      if (sleep > cursor) {
-        rows.push({
-          kind: "gap",
-          start: toClock(toMin(wakeClock) + cursor),
-          end: session.bounds.sleep,
-          durationMin: sleep - cursor
-        });
-      }
-      for (const item of beyond) {
-        rows.push(Object.assign({ beyond: true }, item));
-      }
-      return rows;
+      })));
+      return buildRailRows(occupied, session.bounds);
     }
 
     function sessionUndoBlocked() {
@@ -438,47 +419,95 @@ function restoreAutofilled(form, fieldNames) {
       if (el) el.hidden = false;
     }
 
+    // Inline style for a block: a lone item takes its whole row, an item
+    // sharing a row is placed absolutely in its own column at its own
+    // time-proportional top and height (issue #185, story 4).
+    function blockStyle(heightPx, posStyle) {
+      if (!posStyle) return "min-height:" + heightPx + "px";
+      return "position:absolute;top:" + posStyle.top + "px;left:" + posStyle.leftPct +
+        "%;width:calc(" + posStyle.widthPct + "% - 0.3rem);height:" + heightPx + "px";
+    }
+
+    // Lays out one cluster row's items, drawing each with `renderItem(item,
+    // heightPx, posStyle)`: a lone item fills the row, items that overlap
+    // share it side by side, each sized and placed by its own time.
+    function renderClusterRow(row, heightPx, renderItem) {
+      if (row.items.length <= 1) return renderItem(row.items[0], heightPx, null);
+      const widthPct = 100 / row.items.length;
+      return '<div class="cluster-row" style="min-height:' + heightPx + 'px">' +
+        row.items.map((item, columnIndex) => renderItem(
+          item,
+          heightPx * item.durationMin / row.durationMin,
+          {
+            top: heightPx * (item.startMin - row.startMin) / row.durationMin,
+            leftPct: columnIndex * widthPct,
+            widthPct: widthPct
+          }
+        )).join("") +
+        "</div>";
+    }
+
+    // Renders one occupied item's block, conflict marks and all.
+    function renderBlock(item, wakeClock, blocked, heightPx, posStyle) {
+      const startLabel = clockLabel(item.start, wakeClock);
+      const endLabel = item.end ? clockLabel(item.end, wakeClock) : item.end;
+      const checklistLabel = checklistName(item.checklist);
+      const icloudTag = item.source === "icloud" ? '<span class="icloud-tag">📅 iCloud</span>' : "";
+      const dailyTag = item.source === "daily" ? '<span class="daily-tag">🔁 daily</span>' : "";
+      const conflicts = item.conflicts || [];
+      const conflictClass = conflicts.length ? " conflict" + (blocked ? " blocked" : "") : "";
+      const beyondClass = item.beyond ? " beyond-rail" : "";
+      const conflictLabel = conflicts.length
+        ? '<div class="conflict-label' + (blocked ? " blocked" : "") + '" title="' +
+          esc(conflicts.map(entry => entry.message).join(" ")) + '">⚠ ' +
+          esc(conflicts.map(entry => CONFLICT_LABELS[entry.kind] || "Conflict").join(", ")) +
+          "</div>"
+        : "";
+      const style = blockStyle(heightPx, posStyle);
+      return '<button type="button" class="block ' + item.kind + conflictClass + beyondClass +
+        '" data-kind="' + item.kind + '" data-id="' + esc(item.id) +
+        '" data-blocker-item="' + esc(item.id) + '" style="' + style + '">' +
+        '<div class="block-title">' + esc(item.name) + icloudTag + dailyTag + "</div>" +
+        (checklistLabel ? '<div class="block-checklist">' + esc(checklistLabel) + "</div>" : "") +
+        conflictLabel +
+        '<div class="block-range">' + esc(startLabel) + "–" + esc(endLabel) +
+        " · " + esc(fmtDur(item.durationMin)) + "</div></button>";
+    }
+
+    // One tick per hour in the gutter, instead of a time label on every row
+    // (issue #185, story 33): the only place a time is drawn, so it can
+    // never cross the rail line, and it matches each row's real position.
+    function renderHourTicks(rows, heights, bounds) {
+      return computeHourTicks(rows, heights, bounds).map(tick =>
+        '<span class="rail-tick" style="top:' + tick.offsetPx + 'px">' + esc(tick.clock) + "</span>"
+      ).join("");
+    }
+
     function renderRail(session) {
       clearGapHover();
       const blocked = isBlocked(session);
       const wakeClock = session.bounds.wake;
-      const total = Math.max(1, toWakeMin(session.bounds.sleep, wakeClock));
-      document.getElementById("rail").innerHTML = railRows(session).map(row => {
-        const startLabel = clockLabel(row.start, wakeClock);
-        const endLabel = row.end ? clockLabel(row.end, wakeClock) : row.end;
+      const rows = railRows(session);
+      const heights = computeRowHeights(rows, railAvailableHeightPx());
+      const rowsHtml = rows.map((row, index) => {
+        const h = heights[index];
         if (row.kind === "gap") {
           const armed = state.armedFlexId ? " armed" : "";
           const cta = state.armedFlexId ? "Place here" : "Place Flex";
           return '<button type="button" class="gap' + armed + '" data-kind="gap" data-start="' +
             esc(row.start) + '" data-end="' + esc(row.end) + '" data-duration="' + row.durationMin + '" style="min-height:' +
-            heightPx(row.durationMin, total, 40) + 'px">' +
-            '<span class="time-tag">' + esc(startLabel) + "</span>" +
+            h + 'px">' +
             "<span>Gap · " + esc(fmtDur(row.durationMin)) + "</span>" +
             '<span class="cta">' + cta + "</span></button>";
         }
-        const checklistLabel = checklistName(row.checklist);
-        const icloudTag = row.source === "icloud" ? '<span class="icloud-tag">📅 iCloud</span>' : "";
-        const dailyTag = row.source === "daily" ? '<span class="daily-tag">🔁 daily</span>' : "";
-        const conflicts = row.conflicts || [];
-        const conflictClass = conflicts.length ? " conflict" + (blocked ? " blocked" : "") : "";
-        const beyondClass = row.beyond ? " beyond-rail" : "";
-        const conflictLabel = conflicts.length
-          ? '<div class="conflict-label' + (blocked ? " blocked" : "") + '" title="' +
-            esc(conflicts.map(entry => entry.message).join(" ")) + '">⚠ ' +
-            esc(conflicts.map(entry => CONFLICT_LABELS[entry.kind] || "Conflict").join(", ")) +
-            "</div>"
-          : "";
-        return '<button type="button" class="block ' + row.kind + conflictClass + beyondClass +
-          '" data-kind="' + row.kind + '" data-id="' + esc(row.id) +
-          '" data-blocker-item="' + esc(row.id) + '" style="min-height:' +
-          heightPx(row.durationMin, total, 52) + 'px">' +
-          '<span class="time-tag">' + esc(startLabel) + "</span>" +
-          '<div class="block-title">' + esc(row.name) + icloudTag + dailyTag + "</div>" +
-          (checklistLabel ? '<div class="block-checklist">' + esc(checklistLabel) + "</div>" : "") +
-          conflictLabel +
-          '<div class="block-range">' + esc(startLabel) + "–" + esc(endLabel) +
-          " · " + esc(fmtDur(row.durationMin)) + "</div></button>";
+        if (row.kind === "cluster") {
+          return renderClusterRow(row, h, (item, itemHeight, posStyle) =>
+            renderBlock(item, wakeClock, blocked, itemHeight, posStyle));
+        }
+        // A beyond-day-bounds Anchor, drawn past the rail's end.
+        return renderBlock(row, wakeClock, blocked, h, null);
       }).join("");
+      document.getElementById("rail").innerHTML = rowsHtml + renderHourTicks(rows, heights, session.bounds);
     }
 
     function renderTray(session) {
@@ -1272,9 +1301,30 @@ function restoreAutofilled(form, fieldNames) {
       }
     }
 
+    // Marks every item that overlaps another, in place. Every pair is
+    // compared, not only neighbours in start order, so a short Anchor wholly
+    // inside a long one is caught too (spec #176).
+    function markOverlaps(items, wakeClock) {
+      const span = item => [toWakeMin(item.start, wakeClock), toWakeMin(item.end, wakeClock)];
+      items.forEach(item => { item.overlap = false; });
+      for (let i = 0; i < items.length; i += 1) {
+        for (let j = i + 1; j < items.length; j += 1) {
+          const [startA, endA] = span(items[i]);
+          const [startB, endB] = span(items[j]);
+          if (startA < endB && startB < endA) {
+            items[i].overlap = true;
+            items[j].overlap = true;
+          }
+        }
+      }
+    }
+
+    // Row-building (gaps, overlap clustering into lanes, sizing) is the
+    // shared pure rail.js module (issue #185); this just shapes the
+    // Day Template's draft Anchors into the flat occupied-item list it expects.
+    // Templates have no server-side conflict list, so their only warning --
+    // overlapping Anchors -- is marked here.
     function templateRailRows() {
-      const wakeClock = state.templateDraft.bounds.wake;
-      const sleep = toWakeMin(state.templateDraft.bounds.sleep, wakeClock);
       const occupied = (state.templateDraft.anchors || []).map((item, index) => {
         const durationMin = item.end
           ? toWakeMin(item.end, item.start)
@@ -1289,79 +1339,54 @@ function restoreAutofilled(form, fieldNames) {
           end: end,
           checklist: item.checklist,
           daily: Boolean(item.daily),
-          activity: item.activity,
-          overlap: false
+          activity: item.activity
         };
-      }).sort((a, b) => toWakeMin(a.start, wakeClock) - toWakeMin(b.start, wakeClock));
+      });
+      markOverlaps(occupied, state.templateDraft.bounds.wake);
+      return buildRailRows(occupied, state.templateDraft.bounds);
+    }
 
-      for (let i = 0; i < occupied.length - 1; i++) {
-        const cur = occupied[i];
-        const nxt = occupied[i + 1];
-        if (toWakeMin(cur.end, wakeClock) > toWakeMin(nxt.start, wakeClock)) {
-          cur.overlap = true;
-          nxt.overlap = true;
-        }
-      }
-
-      const rows = [];
-      let cursor = 0;
-      for (const item of occupied) {
-        const start = toWakeMin(item.start, wakeClock);
-        if (start > cursor) {
-          rows.push({
-            kind: "gap",
-            start: toClock(toMin(wakeClock) + cursor),
-            end: item.start,
-            durationMin: start - cursor
-          });
-        }
-        rows.push(item);
-        cursor = Math.max(cursor, toWakeMin(item.end, wakeClock));
-      }
-      if (sleep > cursor) {
-        rows.push({
-          kind: "gap",
-          start: toClock(toMin(wakeClock) + cursor),
-          end: state.templateDraft.bounds.sleep,
-          durationMin: sleep - cursor
-        });
-      }
-      return rows;
+    // Renders one draft Day Template Anchor's block.
+    function renderTemplateBlock(item, wakeClock, heightPx, posStyle) {
+      const startLabel = clockLabel(item.start, wakeClock);
+      const endLabel = item.end ? clockLabel(item.end, wakeClock) : item.end;
+      const checklistLabel = checklistName(item.checklist);
+      const dailyTag = item.daily ? '<span class="daily-tag">🔁 daily</span>' : "";
+      const style = blockStyle(heightPx, posStyle);
+      return '<button type="button" class="block anchor' + (item.overlap ? " conflict" : "") +
+        '" data-template-entry="' +
+        (item.activity ? "activity" : "anchor") + '" data-template-source-kind="anchor" data-template-index="' +
+        item.originalIndex + '" style="' + style + '">' +
+        '<div class="block-title">' + esc(item.name) + dailyTag + "</div>" +
+        (checklistLabel ? '<div class="block-checklist">' + esc(checklistLabel) + "</div>" : "") +
+        (item.overlap ? '<div class="conflict-label">⚠ Overlap</div>' : "") +
+        '<div class="block-range">' + esc(startLabel) + "–" + esc(endLabel) +
+        " · " + esc(fmtDur(item.durationMin)) + "</div></button>";
     }
 
     function renderTemplateEntries() {
       clearGapHover();
       renderBounds(state.templateDraft.bounds);
       const wakeClock = state.templateDraft.bounds.wake;
-      const total = Math.max(1, toWakeMin(state.templateDraft.bounds.sleep, wakeClock));
       const rail = document.getElementById("rail");
       const rows = templateRailRows();
+      const heights = computeRowHeights(rows, railAvailableHeightPx());
 
-      rail.innerHTML = rows.map(row => {
-        const startLabel = clockLabel(row.start, wakeClock);
-        const endLabel = row.end ? clockLabel(row.end, wakeClock) : row.end;
+      const rowsHtml = rows.map((row, index) => {
+        const h = heights[index];
         if (row.kind === "gap") {
           const armed = state.templateArmedFlex ? " armed" : "";
           const cta = state.templateArmedFlex ? "Place here" : "Place Flex";
           return '<button type="button" class="gap' + armed + '" data-template-gap="true" data-start="' +
             esc(row.start) + '" data-end="' + esc(row.end) + '" data-duration="' + row.durationMin + '" style="min-height:' +
-            heightPx(row.durationMin, total, 40) + 'px">' +
-            '<span class="time-tag">' + esc(startLabel) + "</span>" +
+            h + 'px">' +
             "<span>Gap · " + esc(fmtDur(row.durationMin)) + "</span>" +
             '<span class="cta">' + cta + "</span></button>";
         }
-        const checklistLabel = checklistName(row.checklist);
-        const dailyTag = row.daily ? '<span class="daily-tag">🔁 daily</span>' : "";
-        const overlapClass = row.overlap ? " overlap" : "";
-        return '<button type="button" class="block anchor' + overlapClass + '" data-template-entry="' +
-          (row.activity ? "activity" : "anchor") + '" data-template-source-kind="anchor" data-template-index="' +
-          row.originalIndex + '" style="min-height:' + heightPx(row.durationMin, total, 52) + 'px">' +
-          '<span class="time-tag">' + esc(startLabel) + "</span>" +
-          '<div class="block-title">' + esc(row.name) + dailyTag + "</div>" +
-          (checklistLabel ? '<div class="block-checklist">' + esc(checklistLabel) + "</div>" : "") +
-          '<div class="block-range">' + esc(startLabel) + "–" + esc(endLabel) +
-          " · " + esc(fmtDur(row.durationMin)) + "</div></button>";
+        return renderClusterRow(row, h, (item, itemHeight, posStyle) =>
+          renderTemplateBlock(item, wakeClock, itemHeight, posStyle));
       }).join("");
+      rail.innerHTML = rowsHtml + renderHourTicks(rows, heights, state.templateDraft.bounds);
 
       renderTemplateTray();
     }

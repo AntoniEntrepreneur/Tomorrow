@@ -74,7 +74,6 @@ test("Day Template mode follows daily plan timeline conventions, displays daily 
   // Timeline rail has gap before 14:00
   const firstGap = page.locator('[data-template-gap="true"][data-start="07:00"]');
   await firstGap.waitFor();
-  assert.equal(await firstGap.locator(".time-tag").textContent(), "07:00");
   assert.equal(await page.locator('[data-template-entry="anchor"] .block-title').textContent(), "Afternoon Class");
 
   // Tray has both flex and daily activity with daily badge
@@ -90,7 +89,7 @@ test("Day Template mode follows daily plan timeline conventions, displays daily 
   // Morning routine is now an anchor on the rail at 07:00
   const morningAnchor = page.locator('[data-template-entry="activity"]');
   await morningAnchor.waitFor();
-  assert.equal(await morningAnchor.locator(".time-tag").textContent(), "07:00");
+  assert.match(await morningAnchor.locator(".block-range").textContent(), /^07:00/);
   assert.match(await morningAnchor.locator(".block-title").innerText(), /Morning Routine.*🔁 daily/);
 
   // Make Flex conversion: click Afternoon Class, demote it to flex
@@ -110,5 +109,44 @@ test("Day Template mode follows daily plan timeline conventions, displays daily 
   assert.equal(body.flexes.some(f => f.name === "Afternoon Class"), true);
 
   assert.deepEqual(pageErrors, []);
+  await page.close();
+});
+
+// A Day Template has no server-side conflict list, so the rail is the only
+// place its overlapping Anchors are reported (spec #176: warnings unchanged).
+test("Day Template mode marks every overlapping Anchor on the rail, including one wholly inside another", async () => {
+  const { browser, baseUrl } = env;
+  const page = await browser.newPage();
+  await page.route("**/api/template*", async route => {
+    if (route.request().method() === "GET") {
+      await route.fulfill({
+        json: {
+          template_id: "friday",
+          name: "Friday",
+          weekday: "friday",
+          bounds: { wake: "07:00", sleep: "23:00" },
+          anchors: [
+            { name: "Long meeting", start: "09:00", duration: 120 },
+            { name: "Quick call", start: "09:30", duration: 15 },
+            { name: "Evening walk", start: "18:00", duration: 45 }
+          ],
+          flexes: [],
+          checklists: [],
+          activity_templates: []
+        }
+      });
+      return;
+    }
+    await route.fulfill({ json: { ok: true, template_id: "friday" } });
+  });
+
+  await page.goto(`${baseUrl}/?template=friday`);
+  await page.locator("#template-editor").waitFor();
+  await page.locator('.block-title:text("Evening walk")').waitFor();
+
+  const marked = await page.locator(".block.conflict .block-title").allInnerTexts();
+  assert.deepEqual(marked.sort(), ["Long meeting", "Quick call"]);
+  assert.equal(await page.locator(".conflict-label").first().innerText(), "⚠ Overlap");
+
   await page.close();
 });
