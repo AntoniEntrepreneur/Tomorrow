@@ -366,3 +366,21 @@ def test_find_next_free_start_returns_none_when_nothing_fits() -> None:
         requested_start=time(7, 0),
     )
     assert next_start is None
+
+
+def test_find_next_free_start_never_offers_a_start_that_runs_past_sleep() -> None:
+    """An Anchor sitting outside day bounds must not open a free window past
+    sleep: the offered start used to be the very start just refused.
+    """
+    late = Anchor(name="Late", start=time(23, 30), duration=timedelta(minutes=30))
+    next_start = find_next_free_start(
+        timedelta(minutes=60),
+        bounds=BOUNDS,
+        anchors=[late],
+        other_flexes=[],
+        requested_start=time(22, 30),
+    )
+    assert next_start == time(6, 30)
+    assert flex_fits(
+        next_start, timedelta(minutes=60), bounds=BOUNDS, anchors=[late], other_flexes=[]
+    )

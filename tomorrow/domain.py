@@ -429,12 +429,16 @@ def find_next_free_start(
         busy.append((start_minutes, start_minutes + _occupied_minutes(other.duration)))
     busy.sort()
 
+    # Busy spans can reach past sleep, because an Anchor outside day bounds is
+    # marked and never refused; clip them, or a window would offer a start that
+    # `flex_fits` then rejects for running past sleep.
     windows: list[tuple[int, int]] = []
     cursor = 0
     for busy_start, busy_end in busy:
-        if busy_start > cursor:
-            windows.append((cursor, busy_start))
-        cursor = max(cursor, busy_end)
+        clipped_start = min(busy_start, sleep_minutes)
+        if clipped_start > cursor:
+            windows.append((cursor, clipped_start))
+        cursor = max(cursor, min(busy_end, sleep_minutes))
     if sleep_minutes > cursor:
         windows.append((cursor, sleep_minutes))
 
