@@ -88,7 +88,7 @@ test("Gap split-half placement dispatches place request at start or wake-relativ
   await page.close();
 });
 
-test("Fit validation displays in-app toast for oversized Flex and keeps Flex armed without placing", async () => {
+test("A Gap too short for the armed Flex is disabled with the reason, and cannot be placed into", async () => {
   const { browser, baseUrl } = env;
   const page = await browser.newPage();
   const pageErrors = [];
@@ -136,37 +136,17 @@ test("Fit validation displays in-app toast for oversized Flex and keeps Flex arm
   await flexChip.locator(".name").click();
   assert.equal(await flexChip.evaluate(el => el.classList.contains("armed")), true);
 
-  const toast = page.locator("#toast");
-  const toastMessage = page.locator("#toast .toast-message");
-
-  // 1. Click upper half of gap: should NOT dispatch POST /api/place, should show toast, and Flex remains armed
-  const gapBox = await smallGap.boundingBox();
-  await smallGap.click({ position: { x: gapBox.width / 2, y: gapBox.height * 0.25 } });
+  // The too-short Gap is disabled (issue #190, story 10), not clickable, and
+  // names the reason. The Flex stays armed, and an armed bar names it.
+  assert.equal(await smallGap.isDisabled(), true);
+  assert.equal(await smallGap.getAttribute("aria-disabled"), "true");
+  assert.equal(await smallGap.getAttribute("title"), "Gym Session (3h) does not fit in this gap (1h)");
+  await smallGap.click({ position: { x: 1, y: 1 }, force: true }).catch(() => {});
 
   assert.equal(requests.filter(r => r.path === "/api/place").length, 0);
   assert.equal(await flexChip.evaluate(el => el.classList.contains("armed")), true);
-  await toast.waitFor({ state: "visible" });
-  assert.equal(await toastMessage.textContent(), "Gym Session (3h) does not fit in this gap (1h)");
-
-  // 2. Test toast dismiss on click
-  await toast.click();
-  await toast.waitFor({ state: "hidden" });
-  assert.equal(await toast.isVisible(), false);
-  // Flex remains armed after dismiss
-  assert.equal(await flexChip.evaluate(el => el.classList.contains("armed")), true);
-
-  // 3. Click lower half of gap: should also NOT dispatch POST /api/place, should show toast, and Flex remains armed
-  await smallGap.click({ position: { x: gapBox.width / 2, y: gapBox.height * 0.75 } });
-  assert.equal(requests.filter(r => r.path === "/api/place").length, 0);
-  assert.equal(await flexChip.evaluate(el => el.classList.contains("armed")), true);
-  await toast.waitFor({ state: "visible" });
-  assert.equal(await toastMessage.textContent(), "Gym Session (3h) does not fit in this gap (1h)");
-
-  // 4. Test toast auto-dismiss after timeout (~3s)
-  await toast.waitFor({ state: "hidden", timeout: 4500 });
-  assert.equal(await toast.isVisible(), false);
-  assert.equal(await flexChip.evaluate(el => el.classList.contains("armed")), true);
-  assert.equal(requests.filter(r => r.path === "/api/place").length, 0);
+  assert.equal(await page.locator("#armed-bar").isHidden(), false);
+  assert.equal(await page.locator("#armed-bar-label").textContent(), "Placing Gym Session");
 
   assert.deepEqual(pageErrors, []);
   await page.close();
