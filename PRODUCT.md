@@ -67,9 +67,9 @@ A Plan is a one-shot artifact for its day. Mid-day reshuffling is out of scope, 
 - Personal data is stored as plain files under `data/`, with no accounts or hosting (ADR 0001).
 - Browser tests in `tests/browser/` exercise the pages with Playwright.
 
-**Undecided**
+**Shipped**
 
-- `docs/improvements.md` proposes showing red warnings only after an attempted Submit. Treat this as a wanted improvement, not current behavior.
+- Warnings shown only after an attempted Submit: before the first Submit attempt, the Session shows no blocker list; conflicts on the rail are marked amber. After a blocked Submit, a lasting list appears under Submit, titled with the number left, each entry linking to its item; rail conflicts turn red and it shrinks to nothing as things are fixed.
 
 ## Brand Commitments
 
