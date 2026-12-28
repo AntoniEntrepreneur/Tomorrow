@@ -25,6 +25,38 @@
       font-family: var(--font-sans);
     }
 
+    /* One shared treatment for hover, pressed, focus and disabled (issue
+       #194, story 60): every control gets it from these few rules, and a
+       type only adds its own accent color on top. */
+    button, .weather-pill, [role="button"] {
+      transition: filter 0.12s ease, opacity 0.12s ease;
+    }
+    button:not(:disabled):hover, .weather-pill:hover, [role="button"]:hover {
+      filter: brightness(1.18);
+    }
+    button:not(:disabled):active, .weather-pill:active, [role="button"]:active {
+      filter: brightness(0.9);
+    }
+    button:disabled, [aria-disabled="true"] {
+      opacity: 0.45;
+      cursor: not-allowed;
+      filter: none;
+    }
+    button:focus-visible, .weather-pill:focus-visible, [role="button"]:focus-visible,
+    input:focus-visible, select:focus-visible, textarea:focus-visible, a:focus-visible {
+      outline: 2px solid var(--wick);
+      outline-offset: 2px;
+    }
+
+    /* Motion is off under reduced motion (issue #194, story 61). */
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        transition: none !important;
+        animation: none !important;
+        scroll-behavior: auto !important;
+      }
+    }
+
     /* Narrow/zoomed default: one scrolling column, document order is the reading order. */
     .layout {
       display: block;
@@ -84,7 +116,7 @@
     .kicker {
       font-family: var(--font-serif);
       font-weight: 800;
-      font-size: 0.68rem;
+      font-size: 0.75rem;
       letter-spacing: 0.18em;
       text-transform: uppercase;
       color: var(--wick);
@@ -114,7 +146,6 @@
     }
     .weather-pill:hover, .weather-pill:focus-visible {
       border-color: var(--ink);
-      outline: none;
     }
     .weather-indicator {
       font-size: 0.75rem;
@@ -153,9 +184,10 @@
       color: var(--muted, #8b949e);
       font-weight: 500;
     }
-    .card-emoji {
-      font-size: 1.15rem;
-      line-height: 1;
+    .card-condition {
+      font-size: 0.75rem;
+      color: var(--ink);
+      line-height: 1.2;
       margin: 0.1rem 0;
     }
     .card-temp {
@@ -164,7 +196,7 @@
       color: var(--ink);
     }
     .card-precip {
-      font-size: 0.7rem;
+      font-size: 0.75rem;
       color: #58a6ff;
     }
     .chrome {
@@ -179,13 +211,13 @@
       border: 1px solid rgba(224,168,74,0.28);
       border-radius: 999px;
       padding: 0.4rem 0.75rem;
-      font: 600 0.72rem/1 var(--font-sans);
+      font: 600 0.75rem/1 var(--font-sans);
       letter-spacing: 0.04em;
       text-transform: uppercase;
       cursor: pointer;
+      min-height: 28px;
     }
-    .chrome button.primary { background: var(--wick); color: #12161f; border-color: var(--wick); }
-    .chrome button:disabled { opacity: 0.4; cursor: not-allowed; }
+    .chrome button.primary { background: var(--wick); color: #12161f; border-color: var(--wick); min-height: 44px; }
     .chrome #reset {
       background: transparent;
       border-color: transparent;
@@ -244,7 +276,7 @@
     .drafts { display: flex; flex-direction: column; gap: 0.4rem; margin: 0; min-width: 0; }
     .drafts.empty { display: none; }
     .tray-hint {
-      font-size: 0.72rem; color: var(--muted); margin-bottom: 0.5rem;
+      font-size: 0.75rem; color: var(--muted); margin-bottom: 0.5rem;
     }
     .draft-chip {
       display: flex; flex-direction: column; align-items: flex-start; gap: 0.2rem;
@@ -259,11 +291,11 @@
     }
     .draft-chip button {
       background: transparent; border: none; color: inherit; cursor: pointer;
-      font-size: 0.72rem; padding: 0.15rem 0.35rem;
+      font-size: 0.75rem; padding: 0.15rem 0.35rem; min-height: 28px;
     }
     .draft-chip .row { display: flex; align-items: center; gap: 0.35rem; width: 100%; flex-wrap: wrap; min-width: 0; }
     .draft-chip .row > span:first-child { min-width: 0; overflow-wrap: anywhere; }
-    .draft-note { font-size: 0.72rem; opacity: 0.75; white-space: pre-line; overflow-wrap: anywhere; margin-top: 0.1rem; }
+    .draft-note { font-size: 0.75rem; opacity: 0.75; white-space: pre-line; overflow-wrap: anywhere; margin-top: 0.1rem; }
 
     .blockers {
       color: var(--danger);
@@ -296,12 +328,13 @@
 
     .rail-cap {
       font-family: var(--font-mono);
-      font-size: 0.7rem;
+      font-size: 0.75rem;
+      line-height: 1.1;
       color: var(--muted);
       background: none;
       border: 1px dashed rgba(224,168,74,0.35);
       border-radius: 8px;
-      padding: 0.35rem 0.55rem;
+      padding: 0.3rem 0.55rem;
       width: 100%;
       text-align: left;
       cursor: pointer;
@@ -334,7 +367,7 @@
       display: inline-flex;
       align-items: center;
       gap: 0.25rem;
-      font-size: 0.68rem;
+      font-size: 0.75rem;
       font-weight: 600;
       color: var(--wick);
       background: rgba(224, 168, 74, 0.15);
@@ -350,7 +383,7 @@
       position: absolute;
       top: -1.05rem;
       left: 0;
-      font-size: 0.62rem;
+      font-size: 0.75rem;
       font-weight: 600;
       letter-spacing: 0.08em;
       text-transform: uppercase;
@@ -363,19 +396,19 @@
        3.15rem -- the 2.85rem tick ends clear of it. */
     .rail-tick {
       position: absolute; left: 0; width: 2.85rem; text-align: right;
-      font-family: var(--font-mono); font-size: 0.68rem; color: var(--muted);
+      font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted);
       transform: translateY(-50%);
       pointer-events: none;
     }
     .block-title { font-weight: 600; font-size: 0.95rem; overflow-wrap: anywhere; }
-    .block-checklist { font-size: 0.72rem; color: var(--muted); margin-top: 0.12rem; overflow-wrap: anywhere; }
-    .icloud-tag { font-size: 0.7rem; color: var(--muted); margin-left: 0.35rem; }
-    .overdue-tag { font-size: 0.7rem; color: var(--wick); margin-left: 0.35rem; }
-    .daily-tag { font-size: 0.7rem; color: var(--muted); margin-left: 0.35rem; }
-    .unsaved-tag { font-size: 0.7rem; color: var(--draft); margin-left: 0.35rem; }
+    .block-checklist { font-size: 0.75rem; color: var(--muted); margin-top: 0.12rem; overflow-wrap: anywhere; }
+    .icloud-tag { font-size: 0.75rem; color: var(--muted); margin-left: 0.35rem; }
+    .overdue-tag { font-size: 0.75rem; color: var(--wick); margin-left: 0.35rem; }
+    .daily-tag { font-size: 0.75rem; color: var(--muted); margin-left: 0.35rem; }
+    .unsaved-tag { font-size: 0.75rem; color: var(--draft); margin-left: 0.35rem; }
     .has-unsaved { box-shadow: inset 2px 0 0 0 var(--draft); }
     .block.has-unsaved { outline: 2px solid var(--draft); outline-offset: -1px; }
-    .block-range { font-family: var(--font-mono); font-size: 0.7rem; opacity: 0.6; margin-top: 0.12rem; }
+    .block-range { font-family: var(--font-mono); font-size: 0.75rem; opacity: 0.6; margin-top: 0.12rem; }
     .gap {
       position: relative;
       margin-bottom: 3px;
@@ -399,7 +432,7 @@
     .gap.hover-end {
       background: linear-gradient(to bottom, rgba(224,168,74,0.06) 0%, rgba(224,168,74,0.06) 50%, rgba(224,168,74,0.22) 50%, rgba(224,168,74,0.22) 100%);
     }
-    .gap .cta { font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; font-size: 0.65rem; }
+    .gap .cta { font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; font-size: 0.75rem; }
 
     .tray { min-width: 0; }
     .tray.empty { color: var(--muted); font-size: 0.82rem; }
@@ -421,11 +454,11 @@
       font-weight: 600; display: block;
       overflow-wrap: anywhere;
     }
-    .flex-chip .meta { font-family: var(--font-mono); font-size: 0.68rem; opacity: 0.75; }
+    .flex-chip .meta { font-family: var(--font-mono); font-size: 0.75rem; opacity: 0.75; }
     .flex-chip .ops, .todo-chip .ops { display: flex; flex-wrap: wrap; gap: 0.3rem; margin-top: 0.3rem; }
     .flex-chip .ops button, .todo-chip .ops button {
       background: transparent; border: 1px solid rgba(224,184,150,0.35);
-      color: inherit; border-radius: 999px; font-size: 0.68rem;
+      color: inherit; border-radius: 999px; font-size: 0.75rem;
       padding: 0.2rem 0.5rem; cursor: pointer; min-height: 28px;
     }
     .todo-chip {
@@ -433,7 +466,7 @@
       color: var(--todo);
       border-color: rgba(201,142,200,0.55);
     }
-    .todo-chip .note { font-size: 0.72rem; opacity: 0.75; white-space: pre-line; overflow-wrap: anywhere; margin-top: 0.2rem; }
+    .todo-chip .note { font-size: 0.75rem; opacity: 0.75; white-space: pre-line; overflow-wrap: anywhere; margin-top: 0.2rem; }
     .todo-chip .ops button { border-color: rgba(201,142,200,0.35); }
 
     /* A native modal dialog below 1080px, and for every picker (Place,
@@ -502,7 +535,7 @@
     .gap-place-row.disabled { opacity: 0.5; }
     .gap-place-row .actions { margin-top: 0.3rem; }
     .gap-place-label { font-size: 0.85rem; }
-    .gap-place-reason { font-size: 0.72rem; color: var(--muted); }
+    .gap-place-reason { font-size: 0.75rem; color: var(--muted); }
     .sheet .hint { font-size: 0.8rem; color: var(--muted); margin-bottom: 0.6rem; }
     .sheet .danger { background: var(--danger); color: #fff; margin-left: auto; }
     .sheet .timing-field.is-authoritative input { border-color: var(--wick); box-shadow: 0 0 0 1px rgba(224,168,74,0.35); }
@@ -679,7 +712,6 @@
       background: var(--paper);
       color: var(--ink);
       border: 1px solid var(--wick);
-      border-left: 4px solid var(--wick);
       border-radius: 8px;
       padding: 0.75rem 1rem;
       font-size: 0.85rem;
@@ -701,7 +733,7 @@
       color: var(--wick);
       border-radius: 999px;
       padding: 0.25rem 0.65rem;
-      font: 600 0.72rem/1 "IBM Plex Sans", system-ui, sans-serif;
+      font: 600 0.75rem/1 "IBM Plex Sans", system-ui, sans-serif;
       letter-spacing: 0.04em;
       text-transform: uppercase;
       cursor: pointer;
@@ -777,6 +809,16 @@
       font-size: 1.4rem;
     }
     .closing-state p { color: var(--muted); max-width: 26rem; }
+
+    /* Row buttons grow to 44px in one-column mode, below 1080px (issue
+       #194, story 60); the rail's blocks and Gaps already meet their own
+       floors from rail.js at every width. */
+    @media (max-width: 1079.98px) {
+      .flex-chip .ops button, .todo-chip .ops button, .draft-chip button,
+      .library-row button, .unsaved-banner button, .blocker-entry {
+        min-height: 44px;
+      }
+    }
 
     /* Mac screen: three columns, each filling the window and scrolling on its own. */
     @media (min-width: 1080px) {

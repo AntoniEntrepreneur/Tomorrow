@@ -866,20 +866,31 @@ function openUnsavedForm(key) {
       const weatherEl = document.getElementById("weather");
       const hourlyStrip = document.getElementById("weather-hourly-strip");
       if (session.weather && session.weather.summary) {
+        // Status icons are plain text or single-color (issue #194): the page
+        // builds its own plain-text summary instead of the Plan's emoji one.
+        const plainSummary = [
+          session.weather.location_name,
+          `${session.weather.low_c}\u00b0 / ${session.weather.high_c}\u00b0`,
+          session.weather.condition
+        ].filter(Boolean).join(" · ");
         const hasHourly = Array.isArray(session.weather.hourly) && session.weather.hourly.length > 0;
         if (hasHourly) {
-          weatherEl.innerHTML = `<button type="button" class="weather-pill" id="weather-toggle" aria-expanded="false" aria-controls="weather-hourly-strip"><span class="weather-summary">${esc(session.weather.summary)}</span> <span class="weather-indicator" aria-hidden="true">▾</span></button>`;
+          // The control's state always comes from whether the strip is open
+          // (issue #194), so a re-render must read, not reset, that state.
+          const wasOpen = hourlyStrip ? !hourlyStrip.hidden : false;
+          weatherEl.innerHTML = `<button type="button" class="weather-pill" id="weather-toggle" aria-expanded="${wasOpen}" aria-controls="weather-hourly-strip"><span class="weather-summary">${esc(plainSummary)}</span> <span class="weather-indicator" aria-hidden="true">${wasOpen ? "▴" : "▾"}</span></button>`;
           if (hourlyStrip) {
             hourlyStrip.innerHTML = `<div class="weather-cards-scroll">` +
               session.weather.hourly.map(card => `
                 <div class="weather-card">
                   <span class="card-hour">${esc(card.hour)}</span>
-                  <span class="card-emoji">${esc(card.emoji)}</span>
+                  <span class="card-condition">${esc(card.condition)}</span>
                   <span class="card-temp">${card.temperature_c}°</span>
-                  ${card.precipitation_probability > 0 ? `<span class="card-precip">💧 ${card.precipitation_probability}%</span>` : ""}
+                  ${card.precipitation_probability > 0 ? `<span class="card-precip">${card.precipitation_probability}%</span>` : ""}
                 </div>
               `).join("") +
             `</div>`;
+            hourlyStrip.hidden = !wasOpen;
             const toggle = document.getElementById("weather-toggle");
             toggle.onclick = () => {
               const expanded = toggle.getAttribute("aria-expanded") === "true";
@@ -890,7 +901,7 @@ function openUnsavedForm(key) {
             };
           }
         } else {
-          weatherEl.innerHTML = `<span class="weather-summary">${esc(session.weather.summary)}</span>`;
+          weatherEl.innerHTML = `<span class="weather-summary">${esc(plainSummary)}</span>`;
           if (hourlyStrip) {
             hourlyStrip.hidden = true;
             hourlyStrip.innerHTML = "";
