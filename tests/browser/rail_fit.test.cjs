@@ -45,10 +45,17 @@ test("a typical day's rail fits at 1440x900 without scrolling, with every row at
     const style = getComputedStyle(el, "::before");
     return el.getBoundingClientRect().left + parseFloat(style.left);
   });
-  const tickRights = await page.locator(".rail-tick").evaluateAll(els => els.map(el => el.getBoundingClientRect().right));
-  assert.ok(tickRights.length > 0, "the typical day shows at least one hour tick");
-  for (const right of tickRights) {
-    assert.ok(right <= lineLeft + 1, "an hour tick ends before the rail line, never crossing it");
+  const railLeft = await page.locator(".rail-wrap").evaluate(el => el.getBoundingClientRect().left);
+  const ticks = await page.locator(".rail-tick").evaluateAll(els => els.map(el => ({
+    left: el.getBoundingClientRect().left,
+    right: el.getBoundingClientRect().right,
+    clock: el.textContent
+  })));
+  assert.ok(ticks.length > 0, "the typical day shows at least one hour tick");
+  for (const tick of ticks) {
+    assert.ok(tick.right <= lineLeft + 1, "an hour tick ends before the rail line, never crossing it");
+    assert.ok(tick.left >= railLeft - 1, "an hour tick sits inside the rail's own gutter, not outside the column");
+    assert.match(tick.clock, /:00$/, "the ruler ticks on whole clock hours");
   }
   const blockAndGapLefts = await page.locator(".block, .gap").evaluateAll(els => els.map(el => el.getBoundingClientRect().left));
   for (const left of blockAndGapLefts) {

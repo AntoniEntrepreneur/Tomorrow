@@ -132,10 +132,14 @@ export function computeRowHeights(rows, availableHeightPx, options) {
 }
 
 // Pixel offsets for the hour ruler in the rail's gutter: one tick per whole
-// hour since wake, skipped when it would land within 15px of the previous
-// one (so ticks never crowd together on a tall-scaled stretch of the rail).
+// clock hour, skipped when it would land within 15px of the previous one
+// (so ticks never crowd together on a tall-scaled stretch of the rail).
 export function computeHourTicks(rows, heights, bounds) {
   const wakeClock = bounds.wake;
+  // Ticks read as clock hours (08:00, 09:00, ...), not hours since wake, so
+  // the first falls `hourPhaseMin` minutes after a wake that is off the hour.
+  const hourPhaseMin = (60 - (toMin(wakeClock) % 60)) % 60;
+  const firstTickFrom = minute => minute + ((((hourPhaseMin - minute) % 60) + 60) % 60);
   const ticks = [];
   let y = 0;
   for (let i = 0; i < rows.length; i += 1) {
@@ -143,8 +147,7 @@ export function computeHourTicks(rows, heights, bounds) {
     if (row.beyond) continue;
     const height = heights[i];
     const span = Math.max(row.durationMin, 1);
-    const firstHour = Math.ceil(row.startMin / 60) * 60;
-    for (let minute = firstHour; minute < row.endMin; minute += 60) {
+    for (let minute = firstTickFrom(row.startMin); minute < row.endMin; minute += 60) {
       const offsetPx = y + height * (minute - row.startMin) / span;
       const last = ticks[ticks.length - 1];
       if (!last || offsetPx - last.offsetPx >= 15) {

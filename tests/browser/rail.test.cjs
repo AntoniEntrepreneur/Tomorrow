@@ -82,7 +82,8 @@ test("computeRowHeights shares available height by time, floors blocks/gaps, and
   assert.ok(shortestItemShare >= rail.BLOCK_FLOOR_PX - 0.01, "the shortest item in a cluster still clears the block floor");
 });
 
-test("computeHourTicks places one tick per whole hour, skipping ticks that would crowd within 15px (issue #185)", async () => {
+// The ruler reads as clock hours, at the position each hour really occupies.
+test("computeHourTicks places one tick per whole clock hour, skipping ticks that would crowd within 15px (issue #185)", async () => {
   const rail = await import("../../tomorrow/static/rail.js");
   const bounds = { wake: "07:00", sleep: "10:00" };
   // A single 3-hour Gap at 100px/hour: ticks at 08:00 and 09:00, well spaced.
@@ -96,4 +97,14 @@ test("computeHourTicks places one tick per whole hour, skipping ticks that would
   // and later ones are skipped.
   const squeezed = rail.computeHourTicks(rows, [20], bounds);
   assert.ok(squeezed.length < 2, "ticks closer than 15px apart are thinned out");
+
+  // A wake off the hour still ticks on the clock hour, not 90 minutes after
+  // wake: the ruler has to match the times written on the blocks.
+  const offHour = rail.computeHourTicks(
+    [{ kind: "gap", startMin: 0, endMin: 180, durationMin: 180 }],
+    [300],
+    { wake: "06:30", sleep: "09:30" }
+  );
+  assert.deepEqual(offHour.map(tick => tick.clock), ["07:00", "08:00", "09:00"]);
+  assert.equal(offHour[0].offsetPx, 300 * 30 / 180);
 });

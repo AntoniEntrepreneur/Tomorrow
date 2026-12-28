@@ -340,9 +340,12 @@
       color: var(--wick);
     }
     /* The hour ruler lives in the gutter once, instead of a time label on
-       every row (issue #185, story 33): it can never cross the rail line. */
+       every row (issue #185, story 33): it can never cross the rail line.
+       Ticks are positioned against the rail-wrap's padding box, so left: 0
+       is the left edge of its 3.4rem gutter and the rail line sits at
+       3.15rem -- the 2.85rem tick ends clear of it. */
     .rail-tick {
-      position: absolute; left: -3.4rem; width: 2.85rem; text-align: right;
+      position: absolute; left: 0; width: 2.85rem; text-align: right;
       font-family: var(--font-mono); font-size: 0.68rem; color: var(--muted);
       transform: translateY(-50%);
       pointer-events: none;
