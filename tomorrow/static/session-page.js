@@ -275,50 +275,40 @@ function restoreAutofilled(form, fieldNames) {
       return state.sheetKind === "edit";
     }
 
-    function blockersEl() {
-      return document.getElementById("blockers");
-    }
-
     // Brings a blocker's item into view and into focus, wherever it is drawn:
     // the rail, the unplaced-Flex tray and the Drafts list all tag the item
     // with `data-blocker-item`, so an open form's `data-id` cannot shadow it.
     function focusBlockedItem(itemId) {
-      if (!itemId) return;
       const el = document.querySelector('[data-blocker-item="' + CSS.escape(itemId) + '"]');
       if (!el) return;
       el.scrollIntoView({ block: "center" });
-      if (typeof el.focus === "function") el.focus();
+      el.focus();
     }
 
-    // The lasting list shown after a blocked Submit (user stories 22-25, 29):
-    // no list before the first attempt, titled with the number left, each
-    // entry scrolls to and focuses its item, and it disappears at zero.
+    // One entry of the list: a button that goes to its item, or plain text
+    // for a page-level problem (no item_ids) with nothing to go to.
+    function blockerEntryHtml(entry) {
+      const itemId = (entry.item_ids || [])[0];
+      const body = esc(entry.message);
+      if (!itemId) return '<li><span class="blocker-entry">' + body + "</span></li>";
+      return '<li><button type="button" class="blocker-entry" data-focus-item="' +
+        esc(itemId) + '">' + body + "</button></li>";
+    }
+
+    // The lasting list shown under Submit (user stories 22-25, 29): nothing
+    // before the first Submit attempt, titled with the number left, each
+    // entry linking to its item, and gone once nothing is left.
     function renderBlockers(session) {
-      const el = blockersEl();
-      const entries = session.blocker_entries || [];
-      if (!entries.length) {
-        state.submitAttempted = false;
-        el.hidden = true;
-        el.querySelector("#blockers-list").innerHTML = "";
-        return;
-      }
-      if (!state.submitAttempted) {
-        el.hidden = true;
-        return;
-      }
+      const entries = isBlocked(session) ? session.blocker_entries : [];
+      document.getElementById("blockers").hidden = !entries.length;
+      document.getElementById("blockers-list").innerHTML = entries.map(blockerEntryHtml).join("");
+      if (!entries.length) return;
       document.getElementById("blockers-title").textContent =
         entries.length === 1 ? "1 thing left to resolve" : entries.length + " things left to resolve";
-      document.getElementById("blockers-list").innerHTML = entries.map(entry => {
-        const itemId = (entry.item_ids || [])[0];
-        if (!itemId) {
-          return '<li><span class="blocker-entry not-clickable">' + esc(entry.message) + "</span></li>";
-        }
-        return '<li><button type="button" class="blocker-entry" data-focus-item="' +
-          esc(itemId) + '">' + esc(entry.message) + "</button></li>";
-      }).join("");
-      el.hidden = false;
     }
 
+    // Whether the page is in its post-Submit state: Submit was pressed and
+    // something still blocks it, so conflicts show red rather than amber.
     function isBlocked(session) {
       return state.submitAttempted && (session.blocker_entries || []).length > 0;
     }
@@ -537,6 +527,9 @@ function restoreAutofilled(form, fieldNames) {
         );
         if (!stillUnplaced) state.armedFlexId = null;
       }
+      // Nothing left to resolve: the page returns to its pre-Submit state, so
+      // a later conflict is amber again until Submit is pressed once more.
+      if (!(session.blocker_entries || []).length) state.submitAttempted = false;
       document.title = session.plan_date_label;
       document.getElementById("plan-date").textContent = session.plan_date_label;
       const weatherEl = document.getElementById("weather");

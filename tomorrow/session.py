@@ -13,7 +13,7 @@ from tomorrow.domain import (
     Anchor,
     AnchorOutOfBoundsBlocker,
     AnchorOverlapBlocker,
-    DegenerateDayBoundsBlocker,
+    Blocker,
     Draft,
     DraftUnfinishedBlocker,
     FinalizeResult,
@@ -1876,53 +1876,29 @@ def _ids_by_identity(raw_items: Sequence[dict], objects: Sequence[object]) -> di
     return {id(obj): raw["id"] for raw, obj in zip(raw_items, objects)}
 
 
-def _rail_conflicts(
-    result: FinalizeResult, *, document: dict, anchors: Sequence[Anchor], flexes: Sequence[Flex]
-) -> list[dict]:
-    """Structured, rail-only conflicts: overlap, out-of-bounds, doesn't fit.
+# The conflict kinds drawn on the rail. Only these are marked before Submit:
+# an unplaced Flex or an unfinished Draft is not "marked", because its own
+# column already says it needs attention.
+RAIL_CONFLICT_KINDS = frozenset({"anchor_overlap", "anchor_out_of_bounds", "flex_does_not_fit"})
 
-    Only these three kinds are surfaced before Submit (an unplaced Flex or
-    an unfinished Draft is not "marked" -- its own column already says it
-    needs attention). Each entry carries a `kind`, a human `message` (the
-    existing `describe_blocker` text), and the `item_ids` of the Anchors or
-    Flexes involved. Ids never enter `tomorrow.domain` (ADR 0002): they are
-    attached here, by matching the exact objects `finalize_plan` returned
-    back to the raw session document via object identity.
+
+def _blocker_kind_and_items(blocker: Blocker) -> tuple[str, tuple[object, ...]]:
+    """Name a blocker's kind and the domain objects it is about.
+
+    A zero-length day is about no item, so the page has nothing to scroll to.
     """
 
-    anchor_ids = _ids_by_identity(document["anchors"], anchors)
-    flex_ids = _ids_by_identity(document["flexes"], flexes)
-
-    conflicts: list[dict] = []
-    for blocker in result.blockers:
-        if isinstance(blocker, AnchorOverlapBlocker):
-            conflicts.append(
-                {
-                    "kind": "anchor_overlap",
-                    "message": describe_blocker(blocker),
-                    "item_ids": [
-                        anchor_ids[id(blocker.first)],
-                        anchor_ids[id(blocker.second)],
-                    ],
-                }
-            )
-        elif isinstance(blocker, AnchorOutOfBoundsBlocker):
-            conflicts.append(
-                {
-                    "kind": "anchor_out_of_bounds",
-                    "message": describe_blocker(blocker),
-                    "item_ids": [anchor_ids[id(blocker.anchor)]],
-                }
-            )
-        elif isinstance(blocker, FlexDoesNotFitBlocker):
-            conflicts.append(
-                {
-                    "kind": "flex_does_not_fit",
-                    "message": describe_blocker(blocker),
-                    "item_ids": [flex_ids[id(blocker.flex)]],
-                }
-            )
-    return conflicts
+    if isinstance(blocker, AnchorOverlapBlocker):
+        return "anchor_overlap", (blocker.first, blocker.second)
+    if isinstance(blocker, AnchorOutOfBoundsBlocker):
+        return "anchor_out_of_bounds", (blocker.anchor,)
+    if isinstance(blocker, FlexUnplacedBlocker):
+        return "flex_unplaced", (blocker.flex,)
+    if isinstance(blocker, DraftUnfinishedBlocker):
+        return "draft_unfinished", (blocker.draft,)
+    if isinstance(blocker, FlexDoesNotFitBlocker):
+        return "flex_does_not_fit", (blocker.flex,)
+    return "degenerate_day_bounds", ()
 
 
 def _blocker_entries(
@@ -1936,80 +1912,39 @@ def _blocker_entries(
 ) -> list[dict]:
     """Every blocker, structured, for the lasting list shown after a blocked Submit.
 
-    Unlike `_rail_conflicts` (amber, rail-only, shown before Submit), this
-    covers every kind that can block Submit -- including an unfinished Draft,
-    an unplaced Flex, a degenerate day and a foreign Plan file -- so the
-    persistent list can name and link to each one. A page-level problem (a
-    foreign Plan file) carries no `item_ids`; there is nothing on the page to
-    scroll to.
+    Each entry carries a `kind`, a human `message` (the existing
+    `describe_blocker` text), and the `item_ids` of the items involved, so the
+    list can name each blocker and link to its item. Ids never enter
+    `tomorrow.domain` (ADR 0002): they are attached here, by matching the exact
+    objects `finalize_plan` returned back to the raw session document via object
+    identity. A page-level problem (a foreign Plan file) carries no `item_ids`.
     """
 
-    anchor_ids = _ids_by_identity(document["anchors"], anchors)
-    flex_ids = _ids_by_identity(document["flexes"], flexes)
-    draft_ids = _ids_by_identity(document["drafts"], drafts)
+    ids_by_object = {
+        **_ids_by_identity(document["anchors"], anchors),
+        **_ids_by_identity(document["flexes"], flexes),
+        **_ids_by_identity(document["drafts"], drafts),
+    }
 
     entries: list[dict] = []
     for blocker in result.blockers:
-        if isinstance(blocker, AnchorOverlapBlocker):
-            entries.append(
-                {
-                    "kind": "anchor_overlap",
-                    "message": describe_blocker(blocker),
-                    "item_ids": [
-                        anchor_ids[id(blocker.first)],
-                        anchor_ids[id(blocker.second)],
-                    ],
-                }
-            )
-        elif isinstance(blocker, AnchorOutOfBoundsBlocker):
-            entries.append(
-                {
-                    "kind": "anchor_out_of_bounds",
-                    "message": describe_blocker(blocker),
-                    "item_ids": [anchor_ids[id(blocker.anchor)]],
-                }
-            )
-        elif isinstance(blocker, FlexDoesNotFitBlocker):
-            entries.append(
-                {
-                    "kind": "flex_does_not_fit",
-                    "message": describe_blocker(blocker),
-                    "item_ids": [flex_ids[id(blocker.flex)]],
-                }
-            )
-        elif isinstance(blocker, FlexUnplacedBlocker):
-            entries.append(
-                {
-                    "kind": "flex_unplaced",
-                    "message": describe_blocker(blocker),
-                    "item_ids": [flex_ids[id(blocker.flex)]],
-                }
-            )
-        elif isinstance(blocker, DraftUnfinishedBlocker):
-            entries.append(
-                {
-                    "kind": "draft_unfinished",
-                    "message": describe_blocker(blocker),
-                    "item_ids": [draft_ids[id(blocker.draft)]],
-                }
-            )
-        elif isinstance(blocker, DegenerateDayBoundsBlocker):
-            entries.append(
-                {
-                    "kind": "degenerate_day_bounds",
-                    "message": describe_blocker(blocker),
-                    "item_ids": [],
-                }
-            )
-    if desktop_conflict:
+        kind, items = _blocker_kind_and_items(blocker)
         entries.append(
             {
-                "kind": "foreign_plan_file",
-                "message": desktop_conflict,
-                "item_ids": [],
+                "kind": kind,
+                "message": describe_blocker(blocker),
+                "item_ids": [ids_by_object[id(item)] for item in items],
             }
         )
+    if desktop_conflict:
+        entries.append({"kind": "foreign_plan_file", "message": desktop_conflict, "item_ids": []})
     return entries
+
+
+def _rail_conflicts(entries: Sequence[dict]) -> list[dict]:
+    """The blocker entries the rail marks: amber before Submit, red after."""
+
+    return [entry for entry in entries if entry["kind"] in RAIL_CONFLICT_KINDS]
 
 
 def session_view(
@@ -2024,8 +1959,15 @@ def session_view(
     result = finalize_plan(
         bounds=bounds, drafts=drafts, anchors=anchors, flexes=flexes, todos=todos
     )
-    conflicts = _rail_conflicts(result, document=document, anchors=anchors, flexes=flexes)
     desktop_conflict = describe_foreign_plan_file(output_dir=output_dir)
+    blocker_entries = _blocker_entries(
+        result,
+        document=document,
+        anchors=anchors,
+        flexes=flexes,
+        drafts=drafts,
+        desktop_conflict=desktop_conflict,
+    )
     undo = document.get("undo", {"past": [], "future": []})
     plan_date = date.fromisoformat(document["plan_date"])
     data_dir = repo_root / "data"
@@ -2084,17 +2026,9 @@ def session_view(
         "flexes": [_with_checklist_kind(item) for item in document["flexes"]],
         "todos": document.get("todos", []),
         "gaps": gaps,
-        "conflicts": conflicts,
-        "blockers": [describe_blocker(blocker) for blocker in result.blockers]
-        + ([desktop_conflict] if desktop_conflict else []),
-        "blocker_entries": _blocker_entries(
-            result,
-            document=document,
-            anchors=anchors,
-            flexes=flexes,
-            drafts=drafts,
-            desktop_conflict=desktop_conflict,
-        ),
+        "conflicts": _rail_conflicts(blocker_entries),
+        "blockers": [entry["message"] for entry in blocker_entries],
+        "blocker_entries": blocker_entries,
         "can_undo": bool(undo.get("past")),
         "can_redo": bool(undo.get("future")),
         "weather": weather_forecast,

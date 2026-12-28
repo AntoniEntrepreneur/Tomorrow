@@ -103,7 +103,7 @@ class Gap:
 
 @dataclass(frozen=True)
 class DraftUnfinishedBlocker:
-    """A Draft has not yet been promoted to an Anchor (or Flex)."""
+    """A Draft has not yet been promoted to an Anchor, Flex or To-do, or Dropped."""
 
     draft: Draft
 
