@@ -2,7 +2,7 @@
 import { request, state } from "./session-state.js";
 import { fetchActivitySuggestion } from "./session-state.js";
 import { clockLabel, endClock, fmtDur, isNextDay, toClock, toMin, toWakeMin } from "./clock.js";
-import { buildRailRows, computeRowHeights } from "./rail.js";
+import { buildRailRows, computeRowHeights, computeHourTicks, ROW_GAP_PX } from "./rail.js";
 
 const TIMING_FIELDS = ["start", "duration_minutes", "end"];
 const SUGGESTIBLE_FIELDS = ["checklist", "checklist_items", ...TIMING_FIELDS];
@@ -175,17 +175,25 @@ function restoreAutofilled(form, fieldNames) {
     // its other children (the heading, + Anchor, wake/sleep caps, the
     // Day Template editor/offer when shown) take their share. Below 1080px
     // the centre column has no fixed height of its own -- it grows with the
-    // page, which would make this circular -- so there rail.js falls back
-    // to the hourly floor rate instead (`null`, see computeRowHeights).
+    // page, which would make this circular -- so there a fixed budget
+    // stands in, as in the #175 prototype's own narrow-window fallback.
+    const RAIL_NARROW_HEIGHT_PX = 640;
+    function outerHeightPx(el) {
+      const style = getComputedStyle(el);
+      return el.offsetHeight + parseFloat(style.marginTop || 0) + parseFloat(style.marginBottom || 0);
+    }
     function railAvailableHeightPx() {
-      if (window.innerWidth < 1080) return null;
+      if (window.innerWidth < 1080) return RAIL_NARROW_HEIGHT_PX;
       const area = document.querySelector(".area-centre");
       const rail = document.getElementById("rail");
-      if (!area || !rail) return null;
+      if (!area || !rail) return RAIL_NARROW_HEIGHT_PX;
       let used = 0;
       for (const child of area.children) {
-        if (child !== rail) used += child.offsetHeight;
+        if (child !== rail) used += outerHeightPx(child);
       }
+      // The rail's own margin takes space from the same budget too.
+      const railStyle = getComputedStyle(rail);
+      used += parseFloat(railStyle.marginTop || 0) + parseFloat(railStyle.marginBottom || 0);
       return Math.max(0, area.clientHeight - used);
     }
 
@@ -406,10 +414,11 @@ function restoreAutofilled(form, fieldNames) {
       if (el) el.hidden = false;
     }
 
-    // Renders one occupied item's block. `showTimeTag` is false for an item
-    // drawn inside a cluster's shared lanes, whose own time-tag belongs to
-    // the cluster row, not to each lane (issue #185, story 4).
-    function renderBlock(item, wakeClock, blocked, heightPxValue, showTimeTag) {
+    // Renders one occupied item's block. `posStyle`, when given, places it
+    // absolutely within a cluster row at its own time-proportional top and
+    // height, in its own column alongside the items it overlaps (issue
+    // #185, story 4); otherwise it takes the full row like a lone item.
+    function renderBlock(item, wakeClock, blocked, heightPxValue, posStyle) {
       const startLabel = clockLabel(item.start, wakeClock);
       const endLabel = item.end ? clockLabel(item.end, wakeClock) : item.end;
       const checklistLabel = checklistName(item.checklist);
@@ -424,15 +433,27 @@ function restoreAutofilled(form, fieldNames) {
           esc(conflicts.map(entry => CONFLICT_LABELS[entry.kind] || "Conflict").join(", ")) +
           "</div>"
         : "";
+      const style = posStyle
+        ? "position:absolute;top:" + posStyle.top + "px;left:" + posStyle.leftPct +
+          "%;width:calc(" + posStyle.widthPct + "% - 0.3rem);height:" + heightPxValue + "px"
+        : "min-height:" + heightPxValue + "px";
       return '<button type="button" class="block ' + item.kind + conflictClass + beyondClass +
         '" data-kind="' + item.kind + '" data-id="' + esc(item.id) +
-        '" data-blocker-item="' + esc(item.id) + '" style="min-height:' + heightPxValue + 'px">' +
-        (showTimeTag ? '<span class="time-tag">' + esc(startLabel) + "</span>" : "") +
+        '" data-blocker-item="' + esc(item.id) + '" style="' + style + '">' +
         '<div class="block-title">' + esc(item.name) + icloudTag + dailyTag + "</div>" +
         (checklistLabel ? '<div class="block-checklist">' + esc(checklistLabel) + "</div>" : "") +
         conflictLabel +
         '<div class="block-range">' + esc(startLabel) + "–" + esc(endLabel) +
         " · " + esc(fmtDur(item.durationMin)) + "</div></button>";
+    }
+
+    // One tick per hour in the gutter, instead of a time label on every row
+    // (issue #185, story 33): the only place a time is drawn, so it can
+    // never cross the rail line, and it matches each row's real position.
+    function renderHourTicks(rows, heights, bounds) {
+      return computeHourTicks(rows, heights, bounds).map(tick =>
+        '<span class="rail-tick" style="top:' + tick.offsetPx + 'px">' + esc(tick.clock) + "</span>"
+      ).join("");
     }
 
     function renderRail(session) {
@@ -441,33 +462,37 @@ function restoreAutofilled(form, fieldNames) {
       const wakeClock = session.bounds.wake;
       const rows = railRows(session);
       const heights = computeRowHeights(rows, railAvailableHeightPx());
-      document.getElementById("rail").innerHTML = rows.map((row, index) => {
-        const h = heights[index];
+      const rowsHtml = rows.map((row, index) => {
+        // The visual gap between rows is carved out of the row's own share
+        // (its CSS margin-bottom), not added on top of it, so the rendered
+        // total matches the available height it was fit to (issue #185).
+        const h = Math.max(0, heights[index] - ROW_GAP_PX);
         if (row.kind === "gap") {
-          const startLabel = clockLabel(row.start, wakeClock);
           const armed = state.armedFlexId ? " armed" : "";
           const cta = state.armedFlexId ? "Place here" : "Place Flex";
           return '<button type="button" class="gap' + armed + '" data-kind="gap" data-start="' +
             esc(row.start) + '" data-end="' + esc(row.end) + '" data-duration="' + row.durationMin + '" style="min-height:' +
             h + 'px">' +
-            '<span class="time-tag">' + esc(startLabel) + "</span>" +
             "<span>Gap · " + esc(fmtDur(row.durationMin)) + "</span>" +
             '<span class="cta">' + cta + "</span></button>";
         }
         if (row.kind === "cluster") {
-          if (row.laneCount <= 1) {
-            return renderBlock(row.items[0], wakeClock, blocked, h, true);
+          if (row.items.length <= 1) {
+            return renderBlock(row.items[0], wakeClock, blocked, h, null);
           }
-          const startLabel = clockLabel(row.items[0].start, wakeClock);
+          const widthPct = 100 / row.items.length;
           return '<div class="cluster-row" style="min-height:' + h + 'px">' +
-            '<span class="time-tag">' + esc(startLabel) + "</span>" +
-            '<div class="cluster-lanes">' +
-            row.items.map(item => renderBlock(item, wakeClock, blocked, h, false)).join("") +
-            "</div></div>";
+            row.items.map((item, columnIndex) => {
+              const itemHeight = h * item.durationMin / row.durationMin;
+              const itemTop = h * (item.startMin - row.startMin) / row.durationMin;
+              return renderBlock(item, wakeClock, blocked, itemHeight, { top: itemTop, leftPct: columnIndex * widthPct, widthPct });
+            }).join("") +
+            "</div>";
         }
         // A beyond-day-bounds Anchor, drawn past the rail's end.
-        return renderBlock(row, wakeClock, blocked, h, true);
+        return renderBlock(row, wakeClock, blocked, h, null);
       }).join("");
+      document.getElementById("rail").innerHTML = rowsHtml + renderHourTicks(rows, heights, session.bounds);
     }
 
     function renderTray(session) {
@@ -1165,15 +1190,18 @@ function restoreAutofilled(form, fieldNames) {
       return buildRailRows(occupied, state.templateDraft.bounds);
     }
 
-    function renderTemplateBlock(item, wakeClock, heightPxValue, showTimeTag) {
+    function renderTemplateBlock(item, wakeClock, heightPxValue, posStyle) {
       const startLabel = clockLabel(item.start, wakeClock);
       const endLabel = item.end ? clockLabel(item.end, wakeClock) : item.end;
       const checklistLabel = checklistName(item.checklist);
       const dailyTag = item.daily ? '<span class="daily-tag">🔁 daily</span>' : "";
+      const style = posStyle
+        ? "position:absolute;top:" + posStyle.top + "px;left:" + posStyle.leftPct +
+          "%;width:calc(" + posStyle.widthPct + "% - 0.3rem);height:" + heightPxValue + "px"
+        : "min-height:" + heightPxValue + "px";
       return '<button type="button" class="block anchor" data-template-entry="' +
         (item.activity ? "activity" : "anchor") + '" data-template-source-kind="anchor" data-template-index="' +
-        item.originalIndex + '" style="min-height:' + heightPxValue + 'px">' +
-        (showTimeTag ? '<span class="time-tag">' + esc(startLabel) + "</span>" : "") +
+        item.originalIndex + '" style="' + style + '">' +
         '<div class="block-title">' + esc(item.name) + dailyTag + "</div>" +
         (checklistLabel ? '<div class="block-checklist">' + esc(checklistLabel) + "</div>" : "") +
         '<div class="block-range">' + esc(startLabel) + "–" + esc(endLabel) +
@@ -1188,29 +1216,30 @@ function restoreAutofilled(form, fieldNames) {
       const rows = templateRailRows();
       const heights = computeRowHeights(rows, railAvailableHeightPx());
 
-      rail.innerHTML = rows.map((row, index) => {
-        const h = heights[index];
+      const rowsHtml = rows.map((row, index) => {
+        const h = Math.max(0, heights[index] - ROW_GAP_PX);
         if (row.kind === "gap") {
-          const startLabel = clockLabel(row.start, wakeClock);
           const armed = state.templateArmedFlex ? " armed" : "";
           const cta = state.templateArmedFlex ? "Place here" : "Place Flex";
           return '<button type="button" class="gap' + armed + '" data-template-gap="true" data-start="' +
             esc(row.start) + '" data-end="' + esc(row.end) + '" data-duration="' + row.durationMin + '" style="min-height:' +
             h + 'px">' +
-            '<span class="time-tag">' + esc(startLabel) + "</span>" +
             "<span>Gap · " + esc(fmtDur(row.durationMin)) + "</span>" +
             '<span class="cta">' + cta + "</span></button>";
         }
-        if (row.laneCount <= 1) {
-          return renderTemplateBlock(row.items[0], wakeClock, h, true);
+        if (row.items.length <= 1) {
+          return renderTemplateBlock(row.items[0], wakeClock, h, null);
         }
-        const startLabel = clockLabel(row.items[0].start, wakeClock);
+        const widthPct = 100 / row.items.length;
         return '<div class="cluster-row" style="min-height:' + h + 'px">' +
-          '<span class="time-tag">' + esc(startLabel) + "</span>" +
-          '<div class="cluster-lanes">' +
-          row.items.map(item => renderTemplateBlock(item, wakeClock, h, false)).join("") +
-          "</div></div>";
+          row.items.map((item, columnIndex) => {
+            const itemHeight = h * item.durationMin / row.durationMin;
+            const itemTop = h * (item.startMin - row.startMin) / row.durationMin;
+            return renderTemplateBlock(item, wakeClock, itemHeight, { top: itemTop, leftPct: columnIndex * widthPct, widthPct });
+          }).join("") +
+          "</div>";
       }).join("");
+      rail.innerHTML = rowsHtml + renderHourTicks(rows, heights, state.templateDraft.bounds);
 
       renderTemplateTray();
     }

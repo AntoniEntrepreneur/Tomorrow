@@ -301,8 +301,8 @@
     }
     .block {
       position: relative;
-      margin-bottom: 0.3rem;
-      padding: 0.6rem 0.8rem;
+      margin-bottom: 3px;
+      padding: 0.3rem 0.8rem;
       cursor: pointer;
       width: 100%;
       text-align: left;
@@ -339,11 +339,14 @@
       text-transform: uppercase;
       color: var(--wick);
     }
-    .block .time-tag, .gap .time-tag {
+    /* The hour ruler lives in the gutter once, instead of a time label on
+       every row (issue #185, story 33): it can never cross the rail line. */
+    .rail-tick {
       position: absolute; left: -3.4rem; width: 2.85rem; text-align: right;
       font-family: var(--font-mono); font-size: 0.68rem; color: var(--muted);
+      transform: translateY(-50%);
+      pointer-events: none;
     }
-    .block .time-tag { top: 0.65rem; }
     .block-title { font-weight: 600; font-size: 0.95rem; overflow-wrap: anywhere; }
     .block-checklist { font-size: 0.72rem; color: var(--muted); margin-top: 0.12rem; overflow-wrap: anywhere; }
     .icloud-tag { font-size: 0.7rem; color: var(--muted); margin-left: 0.35rem; }
@@ -352,13 +355,13 @@
     .block-range { font-family: var(--font-mono); font-size: 0.7rem; opacity: 0.6; margin-top: 0.12rem; }
     .gap {
       position: relative;
-      margin-bottom: 0.3rem;
+      margin-bottom: 3px;
       border: 1px dashed rgba(224,168,74,0.45);
       border-radius: 10px;
       background: rgba(224,168,74,0.06);
       color: var(--wick);
       display: flex; align-items: center; justify-content: space-between;
-      padding: 0.45rem 0.75rem;
+      padding: 0.2rem 0.75rem;
       font-size: 0.75rem;
       width: 100%;
       text-align: left;
@@ -543,27 +546,14 @@
       display: none !important;
     }
 
-    /* Overlapping items share one row, side by side (issue #185, story 4). */
+    /* Overlapping items share one row, each in its own column positioned
+       and sized by its own time within the row (issue #185, story 4). */
     .cluster-row {
       position: relative;
-      display: flex;
-      margin-bottom: 0.3rem;
+      margin-bottom: 3px;
     }
-    .cluster-row .time-tag {
-      position: absolute; left: -3.4rem; width: 2.85rem; text-align: right;
-      font-family: var(--font-mono); font-size: 0.68rem; color: var(--muted);
-      top: 0.65rem;
-    }
-    .cluster-lanes {
-      display: flex;
-      gap: 0.3rem;
-      flex: 1;
-      min-width: 0;
-    }
-    .cluster-lanes .block {
-      flex: 1 1 0;
-      min-width: 0;
-      height: 100%;
+    .cluster-row .block {
+      position: absolute;
       margin-bottom: 0;
     }
 
