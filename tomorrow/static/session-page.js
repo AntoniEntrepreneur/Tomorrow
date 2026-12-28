@@ -279,15 +279,12 @@ function restoreAutofilled(form, fieldNames) {
       return document.getElementById("blockers");
     }
 
-    // Finds the on-page control for a blocker's item, across the rail, the
-    // unplaced-Flex tray and the Drafts list, and brings it into view and
-    // into focus. A page-level entry (no item_ids) has nothing to go to.
+    // Brings a blocker's item into view and into focus, wherever it is drawn:
+    // the rail, the unplaced-Flex tray and the Drafts list all tag the item
+    // with `data-blocker-item`, so an open form's `data-id` cannot shadow it.
     function focusBlockedItem(itemId) {
       if (!itemId) return;
-      const el = document.querySelector(
-        '[data-id="' + CSS.escape(itemId) + '"], [data-arm="' + CSS.escape(itemId) + '"], ' +
-        '[data-blocker-item="' + CSS.escape(itemId) + '"]'
-      );
+      const el = document.querySelector('[data-blocker-item="' + CSS.escape(itemId) + '"]');
       if (!el) return;
       el.scrollIntoView({ block: "center" });
       if (typeof el.focus === "function") el.focus();
@@ -439,7 +436,8 @@ function restoreAutofilled(form, fieldNames) {
             "</div>"
           : "";
         return '<button type="button" class="block ' + row.kind + conflictClass + beyondClass +
-          '" data-kind="' + row.kind + '" data-id="' + esc(row.id) + '" style="min-height:' +
+          '" data-kind="' + row.kind + '" data-id="' + esc(row.id) +
+          '" data-blocker-item="' + esc(row.id) + '" style="min-height:' +
           heightPx(row.durationMin, total, 52) + 'px">' +
           '<span class="time-tag">' + esc(startLabel) + "</span>" +
           '<div class="block-title">' + esc(row.name) + icloudTag + dailyTag + "</div>" +
@@ -467,7 +465,8 @@ function restoreAutofilled(form, fieldNames) {
         '<div class="tray-chips">' + unplaced.map(item =>
           '<div class="flex-chip' + (state.armedFlexId === item.id ? " armed" : "") +
           (blocked ? " blocked" : "") +
-          '" data-arm="' + esc(item.id) + '">' +
+          '" tabindex="-1" data-arm="' + esc(item.id) +
+          '" data-blocker-item="' + esc(item.id) + '">' +
           '<span class="name">' + esc(item.name) +
           (item.source === "daily" ? '<span class="daily-tag">🔁 daily</span>' : "") + "</span>" +
           '<span class="meta">' + esc(fmtDur(item.duration_minutes)) + " · unplaced</span>" +
