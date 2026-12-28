@@ -165,3 +165,108 @@ test("Submit with unsaved input opens that item's form instead of submitting", a
 
   await page.close();
 });
+
+// Story 16: a save clears the mark as it happens, not at some later redraw --
+// the case the save path gets wrong if it forgets the record after rendering.
+test("saving input that was kept and reopened clears the mark and lets Submit through", async () => {
+  const { browser, baseUrl } = env;
+  const page = await browser.newPage();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  let current = sessionView();
+  let submitCalled = false;
+  await routeSession(page, () => current, async (route, request, url, body) => {
+    if (request.method() === "POST" && url.pathname === "/api/edit" && body.kind === "anchor") {
+      current = {
+        ...current,
+        anchors: current.anchors.map(item => item.id === body.id ? { ...item, name: body.name } : item)
+      };
+      await route.fulfill({ json: current });
+      return true;
+    }
+    if (request.method() === "POST" && url.pathname === "/api/submit") {
+      submitCalled = true;
+      await route.fulfill({ json: {} });
+      return true;
+    }
+    return false;
+  });
+
+  await page.goto(baseUrl);
+  await page.locator('[data-id="anchor-1"]').click();
+  await page.locator("#edit-activity").waitFor();
+  await page.locator('#edit-activity [name="name"]').fill("Late work, revised");
+  await page.keyboard.press("Escape");
+  await page.locator("#edit-activity").waitFor({ state: "detached" });
+
+  await page.locator('[data-id="anchor-1"]').click();
+  await page.getByText("Unsaved changes", { exact: true }).waitFor();
+  await page.locator('#edit-activity button[type="submit"]').click();
+  await page.locator("#edit-activity").waitFor({ state: "detached" });
+
+  assert.equal(
+    await page.locator(".has-unsaved").count(),
+    0,
+    "the save cleared the mark without waiting for a later render"
+  );
+
+  await page.locator("#submit").click();
+  await page.waitForFunction(() => document.querySelector("#submit").textContent !== "Submit");
+  assert.equal(submitCalled, true, "nothing was left unsaved to stop Submit");
+
+  await page.close();
+});
+
+// Regression: an item keeps its id when its Type is converted, so the save
+// that converts it must clear the record kept for it. Keyed by Type instead,
+// the record would outlive the Anchor it named and block Submit with a form
+// that can no longer be opened.
+test("converting an item's Type on save clears input kept for it before the conversion", async () => {
+  const { browser, baseUrl } = env;
+  const page = await browser.newPage();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  let current = sessionView();
+  let submitCalled = false;
+  await routeSession(page, () => current, async (route, request, url, body) => {
+    if (request.method() === "POST" && url.pathname === "/api/edit" && body.kind === "flex") {
+      const anchor = current.anchors.find(item => item.id === body.id);
+      current = {
+        ...current,
+        anchors: current.anchors.filter(item => item.id !== body.id),
+        flexes: [...current.flexes, { ...anchor, name: body.name, duration_minutes: body.duration_minutes }]
+      };
+      await route.fulfill({ json: current });
+      return true;
+    }
+    if (request.method() === "POST" && url.pathname === "/api/submit") {
+      submitCalled = true;
+      await route.fulfill({ json: {} });
+      return true;
+    }
+    return false;
+  });
+
+  await page.goto(baseUrl);
+  await page.locator('[data-id="anchor-1"]').click();
+  await page.locator("#edit-activity").waitFor();
+  await page.locator('#edit-activity select[name="kind"]').selectOption("flex");
+  await page.keyboard.press("Escape");
+  await page.locator("#edit-activity").waitFor({ state: "detached" });
+
+  await page.locator('[data-id="anchor-1"]').click();
+  await page.getByText("Unsaved changes", { exact: true }).waitFor();
+  assert.equal(
+    await page.locator('#edit-activity select[name="kind"]').inputValue(),
+    "flex",
+    "reopening restored the Type the planner had chosen"
+  );
+  await page.locator('#edit-activity button[type="submit"]').click();
+  await page.locator("#edit-activity").waitFor({ state: "detached" });
+
+  assert.equal(await page.locator(".has-unsaved").count(), 0, "the converted item is no longer marked");
+
+  await page.locator("#submit").click();
+  await page.waitForFunction(() => document.querySelector("#submit").textContent !== "Submit");
+  assert.equal(submitCalled, true, "the record did not outlive the Anchor it was kept for");
+
+  await page.close();
+});

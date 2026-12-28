@@ -50,18 +50,29 @@ function restoreAutofilled(form, fieldNames) {
   });
 }
 
-// Unsaved input (user stories 14-17): kept in memory per item ("kind:id")
-// and per type for new items ("kind:new"), never written to the server and
-// never meant to survive a reload. `suppressUnsavedCapture` is set only
-// while a form is being reopened empty right after its own successful save
-// (Draft and To-do, which stay open for the next capture), so that save
-// never re-records its own just-submitted content as still unsaved.
-let suppressUnsavedCapture = false;
+// Unsaved input (user stories 14-17): form input the planner has not saved,
+// kept in memory for as long as the page lives and keyed by what reopening
+// its form needs -- an existing item by its id, an item that does not exist
+// yet by the type of its form, a day bound by which end it is. Item ids are
+// unique across kinds and survive a type conversion, so no conversion can
+// orphan a record. Nothing here is sent to the server or survives a reload.
 
-function unsavedKeyFor(kind, id) {
-  return kind + ":" + (id || "new");
+// Key the record of an item that already exists in the Session.
+function unsavedItemKey(id) {
+  return "item:" + id;
 }
 
+// Key the record of a form that would add a new item of this kind.
+function unsavedNewKey(kind) {
+  return "new:" + kind;
+}
+
+// Key the record of the wake or sleep day-bound form.
+function unsavedBoundKey(which) {
+  return "bounds:" + which;
+}
+
+// Read every named field of a form into a plain name-to-value object.
 function formSnapshot(form) {
   const values = {};
   for (const field of form.elements) {
@@ -71,6 +82,7 @@ function formSnapshot(form) {
   return values;
 }
 
+// Compare two snapshots, counting a missing field as an empty one.
 function snapshotsEqual(a, b) {
   const names = new Set([...Object.keys(a), ...Object.keys(b)]);
   for (const name of names) {
@@ -79,6 +91,7 @@ function snapshotsEqual(a, b) {
   return true;
 }
 
+// Write a snapshot back into a form, telling the page each field changed.
 function applySnapshot(form, values) {
   Object.keys(values).forEach(name => {
     const field = form.elements[name];
@@ -93,12 +106,11 @@ function applySnapshot(form, values) {
   });
 }
 
-// Reads whichever form is open in #sheet (if any opted in with
-// registerUnsavedForm) and records it as unsaved if it differs from the
-// values it opened with -- or clears a stale record if the user has typed
-// their way back to those values.
+// Record whichever form is open in #sheet (if any opted in with
+// registerUnsavedForm) as unsaved if it differs from the values it opened
+// with -- or clear a stale record if the user has typed their way back to
+// those values.
 function captureUnsavedFromOpenForm() {
-  if (suppressUnsavedCapture) return;
   const form = document.querySelector("#sheet form[data-unsaved-key]");
   if (!form) return;
   const key = form.dataset.unsavedKey;
@@ -109,9 +121,9 @@ function captureUnsavedFromOpenForm() {
   refreshUnsavedMarks();
 }
 
-// The rail, tray, Drafts and To-dos only redraw their "unsaved" mark when
-// told to: closing a form never mutates session data, so nothing else
-// would otherwise trigger a re-render to pick up a change to state.unsaved.
+// Redraw the "unsaved" marks on the rail, tray, Drafts and To-dos. Closing a
+// form never mutates Session data, so nothing else would trigger the
+// re-render a change to state.unsaved needs.
 function refreshUnsavedMarks() {
   if (!state.current) return;
   renderRail(state.current);
@@ -120,12 +132,11 @@ function refreshUnsavedMarks() {
   renderTodos(state.current);
 }
 
-// Called once a form has rendered its default or original values: restores
-// a kept unsaved snapshot over them (marking restored fields touched, so
-// autofill never overwrites what the user typed), and records the
-// pristine snapshot used to detect a real change when this form next closes.
-function registerUnsavedForm(form, kind, id) {
-  const key = unsavedKeyFor(kind, id);
+// Take over a form once it has rendered its default or original values:
+// restore a kept snapshot over them (marking restored fields touched, so
+// autofill never overwrites what the user typed), and record the pristine
+// snapshot that detects a real change when this form next closes.
+function registerUnsavedForm(form, key) {
   form.dataset.unsavedKey = key;
   form.dataset.unsavedPristine = JSON.stringify(formSnapshot(form));
   const saved = state.unsaved[key];
@@ -141,6 +152,7 @@ function registerUnsavedForm(form, kind, id) {
   form.insertBefore(banner, form.firstChild);
 }
 
+// Throw away a form's kept input and put the values it opened with back.
 function discardUnsavedForm(form) {
   const key = form.dataset.unsavedKey;
   if (key) delete state.unsaved[key];
@@ -149,24 +161,41 @@ function discardUnsavedForm(form) {
   Object.keys(pristine).forEach(name => {
     if (form.elements[name]) delete form.elements[name].dataset.touched;
   });
-  const banner = form.querySelector(".unsaved-banner");
-  if (banner) banner.remove();
+  removeUnsavedBanner(form);
   refreshUnsavedMarks();
 }
 
-function hasUnsaved(kind, id) {
-  return Boolean(state.unsaved[unsavedKeyFor(kind, id)]);
+// Drop the "Unsaved changes" note, which a form keeps only while a record of
+// its own is waiting to be saved or discarded.
+function removeUnsavedBanner(form) {
+  const banner = form.querySelector(".unsaved-banner");
+  if (banner) banner.remove();
 }
 
+// Forget one record, and let a form still showing those values know they
+// count as saved, so closing it does not record them as unsaved again.
+function clearUnsavedRecord(key) {
+  delete state.unsaved[key];
+  const form = document.querySelector("#sheet form[data-unsaved-key]");
+  if (!form || form.dataset.unsavedKey !== key) return;
+  form.dataset.unsavedPristine = JSON.stringify(formSnapshot(form));
+  removeUnsavedBanner(form);
+}
+
+// Report whether an item in the Session has input waiting to be saved.
+function hasUnsavedItem(id) {
+  return Boolean(state.unsaved[unsavedItemKey(id)]);
+}
+
+// The mark an item carries wherever it is drawn while its input is unsaved.
 function unsavedTagHtml() {
   return '<span class="unsaved-tag">✎ Unsaved</span>';
 }
 
-// An item removed by Undo, Redo, Reset or Drop never keeps its unsaved
-// input: a per-item key only outlives the item while the item still exists.
-// Per-type keys ("kind:new") are untouched here -- they belong to a form
-// for an item that was never created, and are cleared on that form's own
-// successful add instead.
+// Forget the records of items this Session no longer holds: an item removed
+// by Undo, Redo, Reset or Drop never keeps its unsaved input. Keys for items
+// that do not exist yet are left alone -- they belong to an add form, and
+// are cleared on that form's own successful add instead.
 function pruneUnsavedForMissingItems(session) {
   const liveIds = new Set([
     ...(session.anchors || []).map(item => item.id),
@@ -175,32 +204,48 @@ function pruneUnsavedForMissingItems(session) {
     ...(session.todos || []).map(item => item.id)
   ]);
   Object.keys(state.unsaved).forEach(key => {
-    const id = key.slice(key.indexOf(":") + 1);
-    if (id !== "new" && !liveIds.has(id)) delete state.unsaved[key];
+    if (key.startsWith("item:") && !liveIds.has(key.slice("item:".length))) {
+      delete state.unsaved[key];
+    }
   });
 }
 
-// Submit routes to whichever form a kept-unsaved key names (user story 17).
-function openUnsavedItemForm(key) {
-  const sep = key.indexOf(":");
-  const kind = key.slice(0, sep);
-  const idPart = key.slice(sep + 1);
-  const id = idPart === "new" ? null : idPart;
-  if (kind === "anchor") {
-    if (id) { const item = (state.current.anchors || []).find(a => a.id === id); if (item) sheetEditAnchor(item); }
-    else sheetAddAnchor();
-  } else if (kind === "flex") {
-    if (id) { const item = findFlex(id); if (item) sheetEditFlex(item); }
-    else sheetAddFlex();
-  } else if (kind === "draft") {
-    if (id) { const item = findDraft(id); if (item) sheetPromote(item); }
-    else sheetAddDraft();
-  } else if (kind === "todo") {
-    if (id) { const item = findTodo(id); if (item) sheetEditTodo(item); }
-    else sheetAddTodo();
-  } else if (kind === "bounds") {
-    sheetEditBound(id);
+// Open the form a kept-unsaved key names, so that Submit can send the
+// planner to it (user story 17). Reports false when there is no such form
+// left to open, so that an unreachable record cannot block Submit for good.
+function openUnsavedForm(key) {
+  const separator = key.indexOf(":");
+  const route = key.slice(0, separator);
+  const value = key.slice(separator + 1);
+  if (route === "bounds") {
+    sheetEditBound(value);
+    return true;
   }
+  if (route === "new") {
+    const addForms = {
+      anchor: sheetAddAnchor,
+      flex: sheetAddFlex,
+      draft: sheetAddDraft,
+      todo: sheetAddTodo
+    };
+    if (!addForms[value]) return false;
+    addForms[value]();
+    return true;
+  }
+  const itemForms = [
+    [findAnchor, sheetEditAnchor],
+    [findFlex, sheetEditFlex],
+    [findDraft, sheetPromote],
+    [findTodo, sheetEditTodo]
+  ];
+  for (const [find, openForm] of itemForms) {
+    const item = find(value);
+    if (item) {
+      openForm(item);
+      return true;
+    }
+  }
+  return false;
 }
 
 
@@ -615,8 +660,9 @@ function openUnsavedItemForm(key) {
         const conflicts = row.conflicts || [];
         const conflictClass = conflicts.length ? " conflict" + (blocked ? " blocked" : "") : "";
         const beyondClass = row.beyond ? " beyond-rail" : "";
-        const unsavedClass = hasUnsaved(row.kind, row.id) ? " has-unsaved" : "";
-        const unsavedTag = hasUnsaved(row.kind, row.id) ? unsavedTagHtml() : "";
+        const unsaved = hasUnsavedItem(row.id);
+        const unsavedClass = unsaved ? " has-unsaved" : "";
+        const unsavedTag = unsaved ? unsavedTagHtml() : "";
         const conflictLabel = conflicts.length
           ? '<div class="conflict-label' + (blocked ? " blocked" : "") + '" title="' +
             esc(conflicts.map(entry => entry.message).join(" ")) + '">⚠ ' +
@@ -651,12 +697,12 @@ function openUnsavedItemForm(key) {
         '<div class="tray-chips">' + unplaced.map(item =>
           '<div class="flex-chip' + (state.armedFlexId === item.id ? " armed" : "") +
           (blocked ? " blocked" : "") +
-          (hasUnsaved("flex", item.id) ? " has-unsaved" : "") +
+          (hasUnsavedItem(item.id) ? " has-unsaved" : "") +
           '" tabindex="-1" data-arm="' + esc(item.id) +
           '" data-blocker-item="' + esc(item.id) + '">' +
           '<span class="name">' + esc(item.name) +
           (item.source === "daily" ? '<span class="daily-tag">🔁 daily</span>' : "") +
-          (hasUnsaved("flex", item.id) ? unsavedTagHtml() : "") + "</span>" +
+          (hasUnsavedItem(item.id) ? unsavedTagHtml() : "") + "</span>" +
           '<span class="meta">' + esc(fmtDur(item.duration_minutes)) + " · unplaced</span>" +
           '<div class="ops">' +
           '<button type="button" data-edit-flex="' + esc(item.id) + '">Edit</button>' +
@@ -679,13 +725,13 @@ function openUnsavedItemForm(key) {
       list.innerHTML =
         drafts.map(item =>
           '<div class="draft-chip' + (blocked ? " blocked" : "") +
-          (hasUnsaved("draft", item.id) ? " has-unsaved" : "") +
+          (hasUnsavedItem(item.id) ? " has-unsaved" : "") +
           '" tabindex="-1" data-blocker-item="' +
           esc(item.id) + '">' +
           '<div class="row"><span>' + esc(item.name) +
           (item.source === "icloud" ? ' <span class="icloud-tag">📅 iCloud</span>' : "") +
           (item.overdue ? ' <span class="overdue-tag">Overdue</span>' : "") +
-          (hasUnsaved("draft", item.id) ? unsavedTagHtml() : "") +
+          (hasUnsavedItem(item.id) ? unsavedTagHtml() : "") +
           "</span>" +
           '<button type="button" data-promote="' + esc(item.id) + '">Edit</button>' +
           '<button type="button" data-drop-draft="' + esc(item.id) + '">Drop</button>' +
@@ -707,10 +753,10 @@ function openUnsavedItemForm(key) {
       tray.innerHTML =
         '<p class="tray-hint">Sometime tomorrow, no time needed</p>' +
         '<div class="tray-chips">' + todos.map(item =>
-          '<div class="todo-chip' + (hasUnsaved("todo", item.id) ? " has-unsaved" : "") +
+          '<div class="todo-chip' + (hasUnsavedItem(item.id) ? " has-unsaved" : "") +
           '" data-edit-todo="' + esc(item.id) + '">' +
           '<span class="name">' + esc(item.name) +
-          (hasUnsaved("todo", item.id) ? unsavedTagHtml() : "") + "</span>" +
+          (hasUnsavedItem(item.id) ? unsavedTagHtml() : "") + "</span>" +
           (item.note ? '<div class="note">' + esc(item.note) + "</div>" : "") +
           '<div class="ops">' +
           '<button type="button" data-edit-todo="' + esc(item.id) + '">Edit</button>' +
@@ -819,9 +865,11 @@ function openUnsavedItemForm(key) {
     }
 
     async function performLibraryAction(path, payload, errorEl) {
-      const result = await mutate(path, payload, data => {
-        errorEl.textContent = data.error || "Something went wrong.";
-        errorEl.hidden = false;
+      const result = await mutate(path, payload, {
+        onError: data => {
+          errorEl.textContent = data.error || "Something went wrong.";
+          errorEl.hidden = false;
+        }
       });
       if (result) closeLibraryPicker();
     }
@@ -927,8 +975,8 @@ function openUnsavedItemForm(key) {
       if (first) first.focus();
     }
 
-    function closeSheet({ skipCapture } = {}) {
-      if (!skipCapture) captureUnsavedFromOpenForm();
+    function closeSheet() {
+      captureUnsavedFromOpenForm();
       const dialog = document.getElementById("sheet-backdrop");
       const host = document.getElementById("form-host");
       if (dialog.open) dialog.close();
@@ -1011,6 +1059,10 @@ function openUnsavedItemForm(key) {
         durationFields(start, durationMin);
     }
 
+    function findAnchor(itemId) {
+      return (state.current.anchors || []).find(item => item.id === itemId);
+    }
+
     function findFlex(itemId) {
       return (state.current.flexes || []).find(item => item.id === itemId);
     }
@@ -1038,7 +1090,7 @@ function openUnsavedItemForm(key) {
         '<button type="button" class="ghost" data-close>Cancel</button></div></form>',
         "stamp"
       );
-      registerUnsavedForm(document.getElementById("add-flex"), "flex", null);
+      registerUnsavedForm(document.getElementById("add-flex"), unsavedNewKey("flex"));
     }
 
     function sheetAddDraft() {
@@ -1050,7 +1102,7 @@ function openUnsavedItemForm(key) {
         '<button type="button" class="ghost" data-close>Cancel</button></div></form>',
         "stamp"
       );
-      registerUnsavedForm(document.getElementById("add-draft"), "draft", null);
+      registerUnsavedForm(document.getElementById("add-draft"), unsavedNewKey("draft"));
     }
 
     function sheetPromote(item) {
@@ -1100,7 +1152,7 @@ function openUnsavedItemForm(key) {
       if (item.suggested_duration_minutes) nameSuppliedFields.push("duration_minutes");
       markTouched(form, nameSuppliedFields);
       suggestFromName(form);
-      registerUnsavedForm(form, "draft", item.id);
+      registerUnsavedForm(form, unsavedItemKey(item.id));
     }
 
     function sheetEditDraft(item) {
@@ -1139,7 +1191,7 @@ function openUnsavedItemForm(key) {
         '<button type="button" class="ghost" data-close>Cancel</button></div></form>',
         "stamp"
       );
-      registerUnsavedForm(document.getElementById("add-todo"), "todo", null);
+      registerUnsavedForm(document.getElementById("add-todo"), unsavedNewKey("todo"));
     }
 
     function sheetEditActivity(item, currentKind) {
@@ -1182,7 +1234,7 @@ function openUnsavedItemForm(key) {
       if (item.duration_minutes) touchedFields.push("duration_minutes");
       if (touchedFields.length) markTouched(form, touchedFields);
       suggestFromName(form);
-      registerUnsavedForm(form, kind, item.id);
+      registerUnsavedForm(form, unsavedItemKey(item.id));
     }
 
     async function ensureTemplatePrefill(form) {
@@ -1337,7 +1389,7 @@ function openUnsavedItemForm(key) {
       );
       const form = document.getElementById("add-anchor");
       initDurationToggle(form);
-      registerUnsavedForm(form, "anchor", null);
+      registerUnsavedForm(form, unsavedNewKey("anchor"));
     }
 
     function sheetEditAnchor(item) {
@@ -1644,15 +1696,17 @@ function openUnsavedItemForm(key) {
         '<button type="button" class="ghost" data-close>Cancel</button></div></form>'
       );
       if (!state.templateMode) {
-        registerUnsavedForm(document.getElementById("edit-bounds"), "bounds", which);
+        registerUnsavedForm(document.getElementById("edit-bounds"), unsavedBoundKey(which));
       }
     }
 
     let mutating = false;
-    // `reopen`, when given, replaces the default close-on-success: Draft and
-    // To-do forms stay open and empty, ready for the next item (story 44),
-    // while Anchor and Flex keep closing after saving.
-    async function mutate(path, payload, onError, reopen, unsavedKey) {
+    // `onError` replaces the default refusal message in the sheet. `reopen`
+    // replaces the default close-on-success: Draft and To-do forms stay open
+    // and empty, ready for the next item (story 44), while Anchor and Flex
+    // keep closing after saving. `unsavedKey` names the unsaved record this
+    // request saves or removes, so success can clear it (stories 16, 17).
+    async function mutate(path, payload, { onError, reopen, unsavedKey } = {}) {
       if (mutating || sessionClosed) return null;
       mutating = true;
       const submitButton = document.querySelector("#sheet button[type='submit']");
@@ -1673,21 +1727,12 @@ function openUnsavedItemForm(key) {
           }
           return null;
         }
+        // Clear before rendering, so the marks this render draws already
+        // leave out the record this request just saved or removed. Any other
+        // form that is open keeps its own input, captured as it closes.
+        if (unsavedKey) clearUnsavedRecord(unsavedKey);
         render(data);
-        // A successful save, drop or promote clears this item or type's
-        // unsaved record (user stories 16, 17). When some other form is
-        // open, its own unsaved input is still captured on close -- the
-        // same closeSheet() this always performs.
-        const openForm = document.querySelector("#sheet form[data-unsaved-key]");
-        const openKey = openForm ? openForm.dataset.unsavedKey : null;
-        if (unsavedKey !== undefined) delete state.unsaved[unsavedKey];
-        if (reopen) {
-          suppressUnsavedCapture = true;
-          reopen();
-          suppressUnsavedCapture = false;
-        } else {
-          closeSheet({ skipCapture: !openForm || (unsavedKey !== undefined && openKey === unsavedKey) });
-        }
+        if (reopen) reopen(); else closeSheet();
         return data;
       } finally {
         mutating = false;
@@ -1834,21 +1879,23 @@ function openUnsavedItemForm(key) {
     async function dropFlex(itemId) {
       const item = findFlex(itemId);
       state.armedFlexId = state.armedFlexId === itemId ? null : state.armedFlexId;
-      const data = await mutate("/api/drop", { kind: "flex", id: itemId }, null, null, unsavedKeyFor("flex", itemId));
+      const data = await mutate("/api/drop", { kind: "flex", id: itemId }, { unsavedKey: unsavedItemKey(itemId) });
       if (data) showDropToast(item, "Flex");
     }
 
     async function dropDraft(itemId) {
       const item = findDraft(itemId);
-      const data = await mutate("/api/drop", { kind: "draft", id: itemId }, null, null, unsavedKeyFor("draft", itemId));
+      const data = await mutate("/api/drop", { kind: "draft", id: itemId }, { unsavedKey: unsavedItemKey(itemId) });
       if (data) showDropToast(item, "Draft");
     }
 
     async function placeFlexAt(itemId, start) {
       clearGapHover();
       state.armedFlexId = null;
-      await mutate("/api/place", { id: itemId, start: start }, data => {
-        showFitRefusal(data, () => placeFlexAt(itemId, data.next_free_start));
+      await mutate("/api/place", { id: itemId, start: start }, {
+        onError: data => {
+          showFitRefusal(data, () => placeFlexAt(itemId, data.next_free_start));
+        }
       });
     }
 
@@ -1967,7 +2014,7 @@ function openUnsavedItemForm(key) {
       const block = event.target.closest("[data-kind]");
       if (!block) return;
       if (block.dataset.kind === "anchor") {
-        const item = state.current.anchors.find(anchor => anchor.id === block.dataset.id);
+        const item = findAnchor(block.dataset.id);
         if (item) sheetEditAnchor(item);
         return;
       }
@@ -2094,7 +2141,7 @@ function openUnsavedItemForm(key) {
 
     async function dropTodo(itemId) {
       const item = findTodo(itemId);
-      const data = await mutate("/api/drop", { kind: "todo", id: itemId }, null, null, unsavedKeyFor("todo", itemId));
+      const data = await mutate("/api/drop", { kind: "todo", id: itemId }, { unsavedKey: unsavedItemKey(itemId) });
       if (data) showDropToast(item, "To-do");
     }
 
@@ -2192,7 +2239,7 @@ function openUnsavedItemForm(key) {
         const form = document.getElementById("edit-activity");
         const kind = (form && form.kind && form.kind.value) || (form && form.dataset.sourceKind) || "anchor";
         const name = (form && form.name && form.name.value) || "Item";
-        const data = await mutate("/api/edit", { kind: kind, id: dropActivityId, remove: true }, null, null, unsavedKeyFor(kind, dropActivityId));
+        const data = await mutate("/api/edit", { kind: kind, id: dropActivityId, remove: true }, { unsavedKey: unsavedItemKey(dropActivityId) });
         if (data) showUndoToast(`Dropped “${name}”`);
         return;
       }
@@ -2218,7 +2265,8 @@ function openUnsavedItemForm(key) {
       if (saveDraftNameId) {
         event.preventDefault();
         const form = document.getElementById("promote-draft");
-        await mutate("/api/edit", { kind: "draft", id: saveDraftNameId, name: form.name.value }, null, null, unsavedKeyFor("draft", saveDraftNameId));
+        await mutate("/api/edit", { kind: "draft", id: saveDraftNameId, name: form.name.value },
+          { unsavedKey: unsavedItemKey(saveDraftNameId) });
         return;
       }
       const dropTodoId = event.target.dataset.dropTodo;
@@ -2331,7 +2379,7 @@ function openUnsavedItemForm(key) {
           duration_minutes: duration,
           checklist: checklistPayload(form),
           checklist_items: checklistItemsPayload(form)
-        }, null, null, unsavedKeyFor("anchor", null));
+        }, { unsavedKey: unsavedNewKey("anchor") });
         return;
       }
       if (form.id === "template-entry") {
@@ -2431,14 +2479,14 @@ function openUnsavedItemForm(key) {
           duration_minutes: Number(form.duration_minutes.value),
           checklist: checklistPayload(form),
           checklist_items: checklistItemsPayload(form)
-        }, null, null, unsavedKeyFor("flex", null));
+        }, { unsavedKey: unsavedNewKey("flex") });
         return;
       }
       if (form.id === "add-draft") {
         await mutate("/api/add", {
           kind: "draft",
           name: form.name.value
-        }, null, sheetAddDraft, unsavedKeyFor("draft", null));
+        }, { reopen: sheetAddDraft, unsavedKey: unsavedNewKey("draft") });
         return;
       }
       if (form.id === "promote-draft") {
@@ -2451,7 +2499,7 @@ function openUnsavedItemForm(key) {
           payload.checklist_items = checklistItemsPayload(form);
           if (form.kind.value === "anchor") payload.start = clockValue(form.start);
         }
-        await mutate("/api/promote", payload, null, null, unsavedKeyFor("draft", form.dataset.id));
+        await mutate("/api/promote", payload, { unsavedKey: unsavedItemKey(form.dataset.id) });
         return;
       }
       if (form.id === "add-todo") {
@@ -2459,7 +2507,7 @@ function openUnsavedItemForm(key) {
           kind: "todo",
           name: form.name.value,
           note: form.note.value
-        }, null, sheetAddTodo, unsavedKeyFor("todo", null));
+        }, { reopen: sheetAddTodo, unsavedKey: unsavedNewKey("todo") });
         return;
       }
       if (form.id === "edit-draft") {
@@ -2493,7 +2541,7 @@ function openUnsavedItemForm(key) {
           payload.checklist = checklistPayload(form);
           payload.checklist_items = checklistItemsPayload(form);
         }
-        await mutate("/api/edit", payload, null, null, unsavedKeyFor(kind, form.dataset.id));
+        await mutate("/api/edit", payload, { unsavedKey: unsavedItemKey(form.dataset.id) });
         return;
       }
       if (form.id === "edit-bounds") {
@@ -2506,7 +2554,7 @@ function openUnsavedItemForm(key) {
         }
         const payload = { kind: "bounds" };
         payload[form.dataset.which] = clockValue(form.clock);
-        await mutate("/api/edit", payload, null, null, unsavedKeyFor("bounds", form.dataset.which));
+        await mutate("/api/edit", payload, { unsavedKey: unsavedBoundKey(form.dataset.which) });
       }
     });
 
@@ -2580,11 +2628,15 @@ function openUnsavedItemForm(key) {
     async function trySubmit() {
       if (submitting || sessionClosed) return;
       captureUnsavedFromOpenForm();
-      const unsavedKeys = Object.keys(state.unsaved);
-      if (unsavedKeys.length > 0) {
-        openUnsavedItemForm(unsavedKeys[0]);
-        showToast("Save or discard your changes here first.");
-        return;
+      // Unsaved input never submits: the planner is sent to that form to save
+      // or discard it first (user story 17).
+      for (const key of Object.keys(state.unsaved)) {
+        if (openUnsavedForm(key)) {
+          showToast("Save or discard your changes here first.");
+          return;
+        }
+        delete state.unsaved[key];
+        refreshUnsavedMarks();
       }
       state.submitAttempted = true;
       const blockers = (state.current && state.current.blockers) || [];
