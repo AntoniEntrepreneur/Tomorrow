@@ -492,6 +492,17 @@ def test_static_clock_module_served_and_construction_shared_removed(tmp_path: Pa
         _stop_server(server, thread)
 
 
+def test_static_rail_module_served(tmp_path: Path) -> None:
+    _write_defaults(tmp_path)
+    server, thread = _start_server(tmp_path)
+    try:
+        status, body = _http(server, "GET", "/static/rail.js")
+        assert status == 200
+        assert b"buildRailRows" in body
+    finally:
+        _stop_server(server, thread)
+
+
 def test_static_serves_shared_stylesheet_and_bundled_fonts(tmp_path: Path) -> None:
     """The local server serves the shared stylesheet and bundled fonts, and the page asks for no external one."""
 
