@@ -515,6 +515,13 @@ function openUnsavedForm(key) {
       }
     }
 
+    // Says something to a screen reader that the page shows no other way.
+    function announce(message) {
+      const el = document.getElementById("announcer");
+      if (!el) return;
+      el.textContent = message;
+    }
+
     function getToastEl() {
       let el = document.getElementById("toast");
       if (!el) {
@@ -1878,6 +1885,9 @@ function openUnsavedForm(key) {
       if (!state.templateArmedFlex) return;
       const { source, index } = state.templateArmedFlex;
       state.templateArmedFlex = null;
+      const placed = source === "flex"
+        ? state.templateDraft.flexes[index]
+        : state.templateDraft.dailyActivities[index];
       if (source === "flex") {
         const entry = state.templateDraft.flexes.splice(index, 1)[0];
         entry.start = start;
@@ -1898,6 +1908,7 @@ function openUnsavedForm(key) {
       }
       markTemplateDirty();
       renderTemplateEntries();
+      announce(placementMessage(templateEntryName(placed, index, source), start, state.templateDraft.bounds.wake));
     }
 
     function templateSheetChangeDuration(source, index) {
@@ -2006,6 +2017,9 @@ function openUnsavedForm(key) {
         el.className = "field-error";
         container.insertBefore(el, container.firstChild);
       }
+      // Refusals are announced (issue #193): the message appears in a form
+      // the planner is already in, where nothing else would speak it.
+      el.setAttribute("role", "alert");
       el.textContent = message;
       el.hidden = false;
       const staleAction = container.querySelector(".field-error-fix");
@@ -2132,12 +2146,19 @@ function openUnsavedForm(key) {
 
     async function placeFlexAt(itemId, start) {
       clearGapHover();
+      const item = findFlex(itemId);
       state.armedFlexId = null;
-      await mutate("/api/place", { id: itemId, start: start }, {
-        onError: data => {
-          showFitRefusal(data, () => placeFlexAt(itemId, data.next_free_start));
+      const data = await mutate("/api/place", { id: itemId, start: start }, {
+        onError: refusal => {
+          showFitRefusal(refusal, () => placeFlexAt(itemId, refusal.next_free_start));
         }
       });
+      if (data) announce(placementMessage(item && item.name, start, data.bounds.wake));
+    }
+
+    // What a placement says: the item and where it landed, for the announcer.
+    function placementMessage(name, start, wakeClock) {
+      return "Placed " + (name || "Flex") + " at " + clockLabel(start, wakeClock) + ".";
     }
 
     async function promoteChecklist(itemId, itemKind) {

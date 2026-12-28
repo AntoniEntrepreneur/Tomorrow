@@ -960,6 +960,11 @@
     <button type="button" class="toast-action" hidden></button>
   </div>
 
+  <!-- Announcements with nothing to show on screen: placing a Flex redraws
+       the rail silently, so a screen reader user is told where it landed
+       (issue #193). Toasts and refusals announce themselves. -->
+  <p id="announcer" class="sr-only" role="status" aria-live="polite"></p>
+
   <div id="server-down" class="server-down" role="alert" hidden>
     <span>Session server isn't running. Run <code>uv run tomorrow</code> to start it.</span>
     <button type="button" id="server-down-retry">Retry</button>

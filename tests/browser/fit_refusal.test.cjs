@@ -59,6 +59,9 @@ test("a refused placement against the real server shows the reason and places at
   const error = page.locator("#sheet .field-error");
   await error.waitFor({ state: "visible" });
   assert.equal(await error.textContent(), "'Deep work' overlaps Flex 'Big Block' (06:30\u201319:50).");
+  // Issue #193, acceptance: refusals are announced. The message appears
+  // inside the sheet the planner is already in, so nothing else speaks it.
+  assert.equal(await error.getAttribute("role"), "alert");
 
   const fixButton = page.locator("#sheet .field-error-fix");
   await fixButton.waitFor({ state: "visible" });
@@ -72,6 +75,13 @@ test("a refused placement against the real server shows the reason and places at
   // The fix places the Flex and closes the picker.
   await page.locator("#sheet-backdrop.open").waitFor({ state: "detached" });
   await page.getByText("19:50", { exact: false }).first().waitFor();
+
+  // Issue #193, acceptance: placement is announced. The rail just redraws,
+  // so the live region is the only thing that says where the Flex landed.
+  await page.waitForFunction(
+    expected => document.getElementById("announcer").textContent === expected,
+    "Placed Deep work at 19:50."
+  );
 
   assert.deepEqual(pageErrors, []);
   await page.close();
