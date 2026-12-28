@@ -53,13 +53,14 @@ test("a refused placement against the real server shows the reason and places at
 
   await startButton.click();
 
-  // The Gap picker holds its actions as plain buttons, not a form, so a
-  // refusal from it falls back to the toast (same as one from the rail).
-  const toastMessage = page.locator("#toast .toast-message");
-  await toastMessage.waitFor({ state: "visible" });
-  assert.equal(await toastMessage.textContent(), "'Deep work' overlaps Flex 'Big Block' (06:30\u201319:50).");
+  // The Gap picker is a native modal dialog, so a toast raised behind it
+  // would be inert; the error and its fix land inside the sheet instead,
+  // even though the picker has no <form> (issue #190).
+  const error = page.locator("#sheet .field-error");
+  await error.waitFor({ state: "visible" });
+  assert.equal(await error.textContent(), "'Deep work' overlaps Flex 'Big Block' (06:30\u201319:50).");
 
-  const fixButton = page.locator("#toast .toast-action");
+  const fixButton = page.locator("#sheet .field-error-fix");
   await fixButton.waitFor({ state: "visible" });
   assert.equal(await fixButton.textContent(), "Place at 19:50");
 
@@ -68,6 +69,8 @@ test("a refused placement against the real server shows the reason and places at
   const response = await placeResponse;
   assert.equal(response.status(), 200);
 
+  // The fix places the Flex and closes the picker.
+  await page.locator("#sheet-backdrop.open").waitFor({ state: "detached" });
   await page.getByText("19:50", { exact: false }).first().waitFor();
 
   assert.deepEqual(pageErrors, []);

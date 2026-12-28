@@ -1636,10 +1636,11 @@ function restoreAutofilled(form, fieldNames) {
       const offeredStart = data && data.next_free_start;
       const fixLabel = offeredStart ? "Place at " + offeredStart : null;
       const fix = offeredStart ? placeAtOfferedStart : null;
-      // The Gap picker (issue #190) is a sheet without a <form> -- its
-      // actions are plain buttons, since placing isn't itself a submission
-      // -- so a refusal from it falls back to the toast same as the rail.
-      if (state.sheetOpen && document.querySelector("#sheet form")) {
+      // A toast raised while a <dialog> is open as a native modal (the Gap
+      // picker, issue #190) is inert -- the dialog's top layer blocks it
+      // from ever being clicked -- so this always has to land inside the
+      // sheet while one is open, in or out of a <form>.
+      if (state.sheetOpen) {
         showSheetError(message, fixLabel, fix);
       } else {
         showToast(message, fix ? { label: fixLabel, onClick: fix } : null);
@@ -1648,17 +1649,18 @@ function restoreAutofilled(form, fieldNames) {
 
     function showSheetError(message, actionLabel, onAction) {
       const sheet = document.getElementById("sheet");
-      const form = sheet.querySelector("form");
-      if (!form) return;
-      let el = form.querySelector(".field-error");
+      // The Gap picker (issue #190) has no <form>, just buttons; the error
+      // then anchors to the sheet itself instead of a form.
+      const container = sheet.querySelector("form") || sheet;
+      let el = container.querySelector(".field-error");
       if (!el) {
         el = document.createElement("p");
         el.className = "field-error";
-        form.insertBefore(el, form.firstChild);
+        container.insertBefore(el, container.firstChild);
       }
       el.textContent = message;
       el.hidden = false;
-      const staleAction = form.querySelector(".field-error-fix");
+      const staleAction = container.querySelector(".field-error-fix");
       if (staleAction) staleAction.remove();
       if (actionLabel && onAction) {
         const actionButton = document.createElement("button");
