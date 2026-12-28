@@ -789,9 +789,9 @@ function openUnsavedForm(key) {
           (hasUnsavedItem(item.id) ? unsavedTagHtml() : "") + "</span>" +
           '<span class="meta">' + esc(fmtDur(item.duration_minutes)) + " · unplaced</span>" +
           '<div class="ops">' +
-          '<button type="button" data-edit-flex="' + esc(item.id) + '">Edit</button>' +
-          '<button type="button" data-place="' + esc(item.id) + '">Place</button>' +
-          '<button type="button" data-drop="' + esc(item.id) + '">Drop</button>' +
+          '<button type="button" data-edit-flex="' + esc(item.id) + '" aria-label="Edit ' + esc(item.name) + '">Edit</button>' +
+          '<button type="button" data-place="' + esc(item.id) + '" aria-label="Place ' + esc(item.name) + '">Place</button>' +
+          '<button type="button" data-drop="' + esc(item.id) + '" aria-label="Drop ' + esc(item.name) + '">Drop</button>' +
           "</div></div>"
         ).join("") + "</div>";
     }
@@ -817,8 +817,8 @@ function openUnsavedForm(key) {
           (item.overdue ? ' <span class="overdue-tag">Overdue</span>' : "") +
           (hasUnsavedItem(item.id) ? unsavedTagHtml() : "") +
           "</span>" +
-          '<button type="button" data-promote="' + esc(item.id) + '">Edit</button>' +
-          '<button type="button" data-drop-draft="' + esc(item.id) + '">Drop</button>' +
+          '<button type="button" data-promote="' + esc(item.id) + '" aria-label="Edit ' + esc(item.name) + '">Edit</button>' +
+          '<button type="button" data-drop-draft="' + esc(item.id) + '" aria-label="Drop ' + esc(item.name) + '">Drop</button>' +
           "</div>" +
           (item.note ? '<div class="draft-note">' + esc(item.note) + "</div>" : "") +
           "</div>"
@@ -843,13 +843,58 @@ function openUnsavedForm(key) {
           (hasUnsavedItem(item.id) ? unsavedTagHtml() : "") + "</span>" +
           (item.note ? '<div class="note">' + esc(item.note) + "</div>" : "") +
           '<div class="ops">' +
-          '<button type="button" data-edit-todo="' + esc(item.id) + '">Edit</button>' +
-          '<button type="button" data-drop-todo="' + esc(item.id) + '">Drop</button>' +
+          '<button type="button" data-edit-todo="' + esc(item.id) + '" aria-label="Edit ' + esc(item.name) + '">Edit</button>' +
+          '<button type="button" data-drop-todo="' + esc(item.id) + '" aria-label="Drop ' + esc(item.name) + '">Drop</button>' +
           "</div></div>"
         ).join("") + "</div>";
     }
 
+    // The rail, tray, Drafts and To-dos are fully re-rendered on every
+    // change, which would otherwise drop keyboard focus and scroll position
+    // (user story 56, acceptance: re-rendering keeps focus and scroll
+    // position). A focused row is identified by its stable data attributes,
+    // since ids are not always present (a Gap has no id, only a start).
+    const RERENDER_SCROLL_CONTAINERS = [
+      ".area-flexcol", ".area-draftscol", ".drafts", ".area-centre", ".area-todos", ".tray-chips"
+    ];
+    const RERENDER_FOCUS_ATTRS = [
+      "data-id", "data-start", "data-end", "data-arm", "data-edit-flex", "data-place",
+      "data-drop", "data-promote", "data-drop-draft", "data-edit-todo", "data-drop-todo",
+      "data-blocker-item", "data-template-action", "data-source", "data-index", "data-kind"
+    ];
+
+    function describeFocusable(el) {
+      if (!el || el === document.body || el === document.documentElement) return null;
+      const parts = [];
+      for (const attr of RERENDER_FOCUS_ATTRS) {
+        if (el.hasAttribute(attr)) parts.push("[" + attr + '="' + CSS.escape(el.getAttribute(attr)) + '"]');
+      }
+      if (!parts.length) return null;
+      return el.tagName.toLowerCase() + parts.join("");
+    }
+
+    function captureRerenderFocus() {
+      const descriptor = describeFocusable(document.activeElement);
+      const scroll = RERENDER_SCROLL_CONTAINERS.map(sel => {
+        const el = document.querySelector(sel);
+        return el ? [sel, el.scrollTop] : null;
+      }).filter(Boolean);
+      return { descriptor, scroll };
+    }
+
+    function restoreRerenderFocus(captured) {
+      for (const [sel, top] of captured.scroll) {
+        const el = document.querySelector(sel);
+        if (el) el.scrollTop = top;
+      }
+      if (captured.descriptor) {
+        const el = document.querySelector(captured.descriptor);
+        if (el) el.focus();
+      }
+    }
+
     function render(session) {
+      const focusCapture = captureRerenderFocus();
       state.current = session;
       pruneUnsavedForMissingItems(session);
       if (state.armedFlexId) {
@@ -919,6 +964,7 @@ function openUnsavedForm(key) {
       renderTodos(session);
       renderBlockers(session);
       setChromeEnabled();
+      restoreRerenderFocus(focusCapture);
     }
 
     function renderTemplateOffer(session) {
@@ -1700,6 +1746,7 @@ function openUnsavedForm(key) {
     }
 
     function renderTemplateEntries() {
+      const focusCapture = captureRerenderFocus();
       clearGapHover();
       renderBounds(state.templateDraft.bounds);
       const wakeClock = state.templateDraft.bounds.wake;
@@ -1720,6 +1767,7 @@ function openUnsavedForm(key) {
 
       renderArmedBar();
       renderTemplateTray();
+      restoreRerenderFocus(focusCapture);
     }
 
     function renderTemplateTray() {
@@ -1738,27 +1786,29 @@ function openUnsavedForm(key) {
         const isArmed = state.templateArmedFlex && state.templateArmedFlex.source === "flex" && state.templateArmedFlex.index === index;
         const armedClass = isArmed ? " armed" : "";
         const dailyTag = entry.daily ? '<span class="daily-tag">🔁 daily</span>' : "";
+        const name = templateEntryName(entry, index, "flex");
         return '<div class="flex-chip' + armedClass + '" data-template-chip="true" data-source="flex" data-index="' + index + '">' +
-          '<span class="name">' + esc(templateEntryName(entry, index, "flex")) + dailyTag + '</span>' +
+          '<span class="name">' + esc(name) + dailyTag + '</span>' +
           '<span class="meta">' + esc(fmtDur(templateEntryDuration(entry, "flex"))) + ' · unplaced</span>' +
           '<div class="ops">' +
-          '<button type="button" data-template-action="edit" data-source="flex" data-index="' + index + '">Edit</button>' +
-          '<button type="button" data-template-action="place" data-source="flex" data-index="' + index + '">Place</button>' +
-          '<button type="button" data-template-action="change-duration" data-source="flex" data-index="' + index + '">Change Duration</button>' +
-          '<button type="button" data-template-action="drop" data-source="flex" data-index="' + index + '">Drop</button>' +
+          '<button type="button" data-template-action="edit" data-source="flex" data-index="' + index + '" aria-label="Edit ' + esc(name) + '">Edit</button>' +
+          '<button type="button" data-template-action="place" data-source="flex" data-index="' + index + '" aria-label="Place ' + esc(name) + '">Place</button>' +
+          '<button type="button" data-template-action="change-duration" data-source="flex" data-index="' + index + '" aria-label="Change duration of ' + esc(name) + '">Change Duration</button>' +
+          '<button type="button" data-template-action="drop" data-source="flex" data-index="' + index + '" aria-label="Drop ' + esc(name) + '">Drop</button>' +
           '</div></div>';
       });
 
       const dailyChips = daily.map((entry, index) => {
         const isArmed = state.templateArmedFlex && state.templateArmedFlex.source === "daily" && state.templateArmedFlex.index === index;
         const armedClass = isArmed ? " armed" : "";
+        const name = templateEntryName(entry, index, "daily");
         return '<div class="flex-chip' + armedClass + '" data-template-chip="true" data-source="daily" data-index="' + index + '">' +
-          '<span class="name">' + esc(templateEntryName(entry, index, "daily")) + '<span class="daily-tag">🔁 daily</span></span>' +
+          '<span class="name">' + esc(name) + '<span class="daily-tag">🔁 daily</span></span>' +
           '<span class="meta">' + esc(fmtDur(templateEntryDuration(entry, "daily"))) + ' · unplaced</span>' +
           '<div class="ops">' +
-          '<button type="button" data-template-action="place" data-source="daily" data-index="' + index + '">Place</button>' +
-          '<button type="button" data-template-action="change-duration" data-source="daily" data-index="' + index + '">Change Duration</button>' +
-          '<button type="button" data-template-action="drop" data-source="daily" data-index="' + index + '">Drop</button>' +
+          '<button type="button" data-template-action="place" data-source="daily" data-index="' + index + '" aria-label="Place ' + esc(name) + '">Place</button>' +
+          '<button type="button" data-template-action="change-duration" data-source="daily" data-index="' + index + '" aria-label="Change duration of ' + esc(name) + '">Change Duration</button>' +
+          '<button type="button" data-template-action="drop" data-source="daily" data-index="' + index + '" aria-label="Drop ' + esc(name) + '">Drop</button>' +
           '</div></div>';
       });
 
