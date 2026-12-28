@@ -2085,6 +2085,12 @@ function restoreAutofilled(form, fieldNames) {
     const submitButton = document.getElementById("submit");
     const SUBMIT_LABEL = submitButton.textContent;
 
+    function resetSubmitButton() {
+      submitting = false;
+      submitButton.disabled = false;
+      submitButton.textContent = SUBMIT_LABEL;
+    }
+
     async function trySubmit() {
       if (submitting || sessionClosed) return;
       const blockers = (state.current && state.current.blockers) || [];
@@ -2097,24 +2103,18 @@ function restoreAutofilled(form, fieldNames) {
       submitButton.textContent = "Writing Plan…";
       const response = await fetchOrServerDown("/api/submit", { method: "POST" }, trySubmit);
       if (!response) {
-        submitting = false;
-        submitButton.disabled = false;
-        submitButton.textContent = SUBMIT_LABEL;
+        resetSubmitButton();
         return;
       }
       if (response.status === 409) {
         const session = await response.json();
         render(session);
         flashBlockers(session.blockers || []);
-        submitting = false;
-        submitButton.disabled = false;
-        submitButton.textContent = SUBMIT_LABEL;
+        resetSubmitButton();
         return;
       }
       if (!response.ok) {
-        submitting = false;
-        submitButton.disabled = false;
-        submitButton.textContent = SUBMIT_LABEL;
+        resetSubmitButton();
         return;
       }
       enterClosingState();
