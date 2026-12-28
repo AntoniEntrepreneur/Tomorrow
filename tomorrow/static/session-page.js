@@ -1345,7 +1345,7 @@ function restoreAutofilled(form, fieldNames) {
     }
 
     let mutating = false;
-    async function mutate(path, payload) {
+    async function mutate(path, payload, onError) {
       if (mutating || sessionClosed) return null;
       mutating = true;
       const submitButton = document.querySelector("#sheet button[type='submit']");
@@ -1359,7 +1359,11 @@ function restoreAutofilled(form, fieldNames) {
         if (!response) return null;
         const data = await response.json();
         if (!response.ok) {
-          showSheetError(data.error || "Something went wrong.");
+          if (onError) {
+            onError(data);
+          } else {
+            showSheetError(data.error || "Something went wrong.");
+          }
           return null;
         }
         closeSheet();
@@ -1371,7 +1375,22 @@ function restoreAutofilled(form, fieldNames) {
       }
     }
 
-    function showSheetError(message) {
+    // Issue #179: a Flex refusal names the reason and, when the server offers
+    // a next free start, a one-click fix beside the message -- in the sheet
+    // when a form is open, in the toast when the refusal came from the rail.
+    function showFitRefusal(data, placeAtOfferedStart) {
+      const message = (data && data.error) || "Something went wrong.";
+      const offeredStart = data && data.next_free_start;
+      const fixLabel = offeredStart ? "Place at " + offeredStart : null;
+      const fix = offeredStart ? placeAtOfferedStart : null;
+      if (state.sheetOpen) {
+        showSheetError(message, fixLabel, fix);
+      } else {
+        showToast(message, fix ? { label: fixLabel, onClick: fix } : null);
+      }
+    }
+
+    function showSheetError(message, actionLabel, onAction) {
       const sheet = document.getElementById("sheet");
       const form = sheet.querySelector("form");
       if (!form) return;
@@ -1383,6 +1402,16 @@ function restoreAutofilled(form, fieldNames) {
       }
       el.textContent = message;
       el.hidden = false;
+      const staleAction = form.querySelector(".field-error-fix");
+      if (staleAction) staleAction.remove();
+      if (actionLabel && onAction) {
+        const actionButton = document.createElement("button");
+        actionButton.type = "button";
+        actionButton.className = "ghost field-error-fix";
+        actionButton.textContent = actionLabel;
+        actionButton.addEventListener("click", onAction);
+        el.insertAdjacentElement("afterend", actionButton);
+      }
     }
 
     async function loadSession() {
@@ -1499,7 +1528,9 @@ function restoreAutofilled(form, fieldNames) {
     async function placeFlexAt(itemId, start) {
       clearGapHover();
       state.armedFlexId = null;
-      await mutate("/api/place", { id: itemId, start: start });
+      await mutate("/api/place", { id: itemId, start: start }, data => {
+        showFitRefusal(data, () => placeFlexAt(itemId, data.next_free_start));
+      });
     }
 
     async function promoteChecklist(itemId, itemKind) {

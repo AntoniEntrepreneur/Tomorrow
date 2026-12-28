@@ -21,7 +21,10 @@ from tomorrow.domain import (
     ToDo,
     compute_gaps,
     describe_blocker,
+    describe_flex_fit_failure,
+    find_next_free_start,
     finalize_plan,
+    flex_fits,
     is_next_day,
     minutes_between,
     minutes_since_midnight,
@@ -699,6 +702,92 @@ def _require_flex(current: dict, item_id: str) -> dict:
     return _item_by_id(current["flexes"], item_id)
 
 
+class FlexDoesNotFitError(ValueError):
+    """Raised when a Flex placement, resize or conversion would not fit.
+
+    Carries `next_free_start` ("HH:MM", or `None` when nothing in the day
+    fits) so adapters can offer it alongside the reason (see spec #176,
+    Fit rule).
+    """
+
+    def __init__(self, message: str, *, next_free_start: str | None) -> None:
+        super().__init__(message)
+        self.next_free_start = next_free_start
+
+
+def _document_bounds(document: dict) -> DayBounds:
+    """The Session's day bounds as a domain type."""
+
+    return DayBounds(wake=document["bounds"]["wake"], sleep=document["bounds"]["sleep"])
+
+
+def _document_anchors(document: dict) -> tuple[Anchor, ...]:
+    """The Session's Anchors as domain types."""
+
+    return tuple(
+        Anchor(
+            name=item["name"],
+            start=parse_clock(item["start"]),
+            duration=timedelta(minutes=item["duration_minutes"]),
+        )
+        for item in document["anchors"]
+    )
+
+
+def _other_placed_flexes(document: dict, *, exclude_item_id: str | None) -> tuple[Flex, ...]:
+    """Every placed Flex but the one being placed, as domain types."""
+
+    return tuple(
+        Flex(
+            name=item["name"],
+            duration=timedelta(minutes=item["duration_minutes"]),
+            start=parse_clock(item["start"]),
+        )
+        for item in document["flexes"]
+        if item.get("id") != exclude_item_id and item.get("start")
+    )
+
+
+def _ensure_flex_fits(
+    document: dict,
+    *,
+    name: str,
+    start: str,
+    duration_minutes: int,
+    exclude_item_id: str | None,
+) -> None:
+    """Raise `FlexDoesNotFitError` unless `name` fits at `start` for
+    `duration_minutes`. The one fit check every placement route runs
+    (see spec #176, Fit rule): day bounds, Anchor overlap, placed-Flex
+    overlap, touching edges allowed.
+    """
+
+    bounds = _document_bounds(document)
+    anchors = _document_anchors(document)
+    other_flexes = _other_placed_flexes(document, exclude_item_id=exclude_item_id)
+    proposed_start = parse_clock(start)
+    duration = timedelta(minutes=duration_minutes)
+
+    if flex_fits(
+        proposed_start, duration, bounds=bounds, anchors=anchors, other_flexes=other_flexes
+    ):
+        return
+
+    next_free = find_next_free_start(
+        duration,
+        bounds=bounds,
+        anchors=anchors,
+        other_flexes=other_flexes,
+        requested_start=proposed_start,
+    )
+    reason = describe_flex_fit_failure(
+        name, proposed_start, duration, bounds=bounds, anchors=anchors, other_flexes=other_flexes
+    )
+    raise FlexDoesNotFitError(
+        reason, next_free_start=next_free.strftime("%H:%M") if next_free is not None else None
+    )
+
+
 def place_flex(
     repo_root: Path,
     *,
@@ -711,7 +800,15 @@ def place_flex(
     document = load_session(repo_root, output_dir=output_dir, now=now)
 
     def mutate(current: dict) -> None:
-        _require_flex(current, item_id)["start"] = start
+        item = _require_flex(current, item_id)
+        _ensure_flex_fits(
+            current,
+            name=item["name"],
+            start=start,
+            duration_minutes=item["duration_minutes"],
+            exclude_item_id=item_id,
+        )
+        item["start"] = start
 
     return _commit(repo_root, document, mutate, output_dir=output_dir, now=now, opener=opener)
 
@@ -744,7 +841,16 @@ def change_flex_duration(
     document = load_session(repo_root, output_dir=output_dir, now=now)
 
     def mutate(current: dict) -> None:
-        _require_flex(current, item_id)["duration_minutes"] = duration_minutes
+        item = _require_flex(current, item_id)
+        if item.get("start"):
+            _ensure_flex_fits(
+                current,
+                name=item["name"],
+                start=item["start"],
+                duration_minutes=duration_minutes,
+                exclude_item_id=item_id,
+            )
+        item["duration_minutes"] = duration_minutes
 
     return _commit(repo_root, document, mutate, output_dir=output_dir, now=now, opener=opener)
 
@@ -844,6 +950,14 @@ def promote_draft(
             current["anchors"].append(entry)
             return
         if kind == "flex":
+            if start is not None and duration_minutes is not None:
+                _ensure_flex_fits(
+                    current,
+                    name=resolved_name,
+                    start=start,
+                    duration_minutes=duration_minutes,
+                    exclude_item_id=None,
+                )
             entry["duration_minutes"] = duration_minutes
             entry["start"] = start
             entry["checklist"] = attached
@@ -1290,6 +1404,27 @@ def edit_activity(
         new_name = name if name is not None and name.strip() != "" else item["name"]
 
         if kind == source_kind:
+            if kind == "flex":
+                final_start = start if start is not None else item.get("start")
+                final_duration = (
+                    duration_minutes if duration_minutes is not None else item["duration_minutes"]
+                )
+                # The fit check runs only on a request that moves or resizes the
+                # item (spec #176, Fit rule): renaming or re-checklisting a Flex
+                # that already clashes stays allowed, and the page sends the
+                # unchanged duration with every edit.
+                moves_or_resizes = (
+                    final_start != item.get("start")
+                    or final_duration != item["duration_minutes"]
+                )
+                if final_start and moves_or_resizes:
+                    _ensure_flex_fits(
+                        current,
+                        name=new_name,
+                        start=final_start,
+                        duration_minutes=final_duration,
+                        exclude_item_id=item_id,
+                    )
             if name is not None:
                 item["name"] = name
             if kind == "anchor":
@@ -1386,6 +1521,15 @@ def edit_activity(
                 final_start = None
             else:
                 final_start = item.get("start")
+
+            if final_start:
+                _ensure_flex_fits(
+                    current,
+                    name=new_name,
+                    start=final_start,
+                    duration_minutes=final_duration,
+                    exclude_item_id=item_id,
+                )
 
             new_flex = {
                 "id": item_id,
@@ -1579,8 +1723,6 @@ def edit_bounds(
             earliest_idx = None
             latest_idx = None
 
-        wake_shifted_anchor = None
-        wake_delta_applied = 0
         if wake is not None and earliest_idx is not None:
             anchor = repaired_anchors[earliest_idx]
             orig_start = to_mins(anchor["start"])
@@ -1591,23 +1733,16 @@ def edit_bounds(
                 final_wake_m = minutes_since_midnight(new_wake)
                 if target_start < final_wake_m:
                     target_start = final_wake_m
-                total_delta = target_start - orig_start
                 anchor["start"] = fmt_clock(target_start)
                 if anchor_collides_with_another(earliest_idx):
                     demote_anchor_to_flex(earliest_idx)
                     if latest_idx is not None and latest_idx > earliest_idx:
                         latest_idx -= 1
                     earliest_idx = None
-                else:
-                    wake_shifted_anchor = anchor
-                    wake_delta_applied = total_delta
 
-        sleep_shifted_anchor = None
-        sleep_delta_applied = 0
         if sleep is not None and latest_idx is not None:
             anchor = repaired_anchors[latest_idx]
             orig_start = to_mins(anchor["start"])
-            orig_end = orig_start + anchor["duration_minutes"]
             new_sleep = parse_clock(sleep)
             delta = to_mins(sleep) - minutes_since_midnight(old_sleep)
             if delta != 0:
@@ -1616,86 +1751,14 @@ def edit_bounds(
                 final_sleep_m = minutes_since_midnight(new_sleep)
                 if target_end > final_sleep_m:
                     target_start = final_sleep_m - anchor["duration_minutes"]
-                total_delta = target_start - orig_start
                 anchor["start"] = fmt_clock(target_start)
                 if anchor_collides_with_another(latest_idx):
                     demote_anchor_to_flex(latest_idx)
                     latest_idx = None
-                else:
-                    sleep_shifted_anchor = anchor
-                    sleep_delta_applied = total_delta
 
-        if wake_shifted_anchor is not None and wake_delta_applied != 0:
-            anchor_start = to_mins(wake_shifted_anchor["start"])
-            anchor_end = anchor_start + wake_shifted_anchor["duration_minutes"]
-            placed_flexes = [f for f in repaired_flexes if f.get("start") is not None]
-            group = set()
-            for f in placed_flexes:
-                f_start = to_mins(f["start"])
-                f_end = f_start + f["duration_minutes"]
-                if (f_start < anchor_end and anchor_start < f_end) or (f_end == anchor_start - wake_delta_applied and f_start < minutes_since_midnight(final_wake)):
-                    group.add(f["id"])
-            while True:
-                added = False
-                for f in placed_flexes:
-                    if f["id"] in group:
-                        continue
-                    f_start = to_mins(f["start"])
-                    f_end = f_start + f["duration_minutes"]
-                    for g_id in list(group):
-                        g = next(item for item in placed_flexes if item["id"] == g_id)
-                        g_start = to_mins(g["start"])
-                        g_end = g_start + g["duration_minutes"]
-                        if f_start < g_end and g_start < f_end:
-                            group.add(f["id"])
-                            added = True
-                            break
-                if not added:
-                    break
-            for f_id in group:
-                f = next(item for item in placed_flexes if item["id"] == f_id)
-                f_orig = to_mins(f["start"])
-                f_target = f_orig + wake_delta_applied
-                final_wake_m = minutes_since_midnight(final_wake)
-                if f_target < final_wake_m:
-                    f_target = final_wake_m
-                f["start"] = fmt_clock(f_target)
-
-        if sleep_shifted_anchor is not None and sleep_delta_applied != 0:
-            anchor_start = to_mins(sleep_shifted_anchor["start"])
-            anchor_end = anchor_start + sleep_shifted_anchor["duration_minutes"]
-            placed_flexes = [f for f in repaired_flexes if f.get("start") is not None]
-            group = set()
-            for f in placed_flexes:
-                f_start = to_mins(f["start"])
-                f_end = f_start + f["duration_minutes"]
-                if (f_start < anchor_end and anchor_start < f_end) or (f_start == anchor_start - sleep_delta_applied and f_end > minutes_since_midnight(final_sleep)):
-                    group.add(f["id"])
-            while True:
-                added = False
-                for f in placed_flexes:
-                    if f["id"] in group:
-                        continue
-                    f_start = to_mins(f["start"])
-                    f_end = f_start + f["duration_minutes"]
-                    for g_id in list(group):
-                        g = next(item for item in placed_flexes if item["id"] == g_id)
-                        g_start = to_mins(g["start"])
-                        g_end = g_start + g["duration_minutes"]
-                        if f_start < g_end and g_start < f_end:
-                            group.add(f["id"])
-                            added = True
-                            break
-                if not added:
-                    break
-            for f_id in group:
-                f = next(item for item in placed_flexes if item["id"] == f_id)
-                f_orig = to_mins(f["start"])
-                f_target = f_orig + sleep_delta_applied
-                final_sleep_m = minutes_since_midnight(final_sleep)
-                if f_target + f["duration_minutes"] > final_sleep_m:
-                    f_target = final_sleep_m - f["duration_minutes"]
-                f["start"] = fmt_clock(f_target)
+        # Only Anchors are shifted or demoted above: a placed Flex never moves
+        # because an Anchor or day bounds changed (spec #176, Fit rule). A clash
+        # that results is left for finalize_plan to mark, not repositioned.
 
         current["bounds"]["wake"] = wake or current["bounds"]["wake"]
         current["bounds"]["sleep"] = sleep or current["bounds"]["sleep"]

@@ -615,7 +615,7 @@ def test_add_place_change_duration_and_drop_flex_over_http(tmp_path: Path) -> No
         place_status, placed_body = _http(
             "POST",
             "/api/place",
-            payload={"id": item_id, "start": "22:00"},
+            payload={"id": item_id, "start": "20:00"},
         )
         change_duration_status, changed_duration_body = _http(
             "POST",
@@ -640,7 +640,7 @@ def test_add_place_change_duration_and_drop_flex_over_http(tmp_path: Path) -> No
     assert added["flexes"][0]["id"]
     assert "undo" not in added
     assert place_status == 200
-    assert placed["flexes"][0]["start"] == "22:00"
+    assert placed["flexes"][0]["start"] == "20:00"
     assert "undo" not in placed
     assert change_duration_status == 200
     assert changed_duration["flexes"][0]["duration_minutes"] == 45

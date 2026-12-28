@@ -15,7 +15,10 @@ from tomorrow.domain import (
     FlexUnplacedBlocker,
     Gap,
     compute_gaps,
+    describe_flex_fit_failure,
+    find_next_free_start,
     finalize_plan,
+    flex_fits,
     minutes_between,
     minutes_since_wake,
     parse_clock,
@@ -310,3 +313,112 @@ def test_finalize_plan_blocks_when_wake_equals_sleep() -> None:
 
     assert not result.ok
     assert result.blockers == (DegenerateDayBoundsBlocker(bounds=degenerate_bounds),)
+
+
+def test_flex_fits_touching_edges() -> None:
+    standup = Anchor(name="Standup", start=time(7, 0), duration=timedelta(minutes=15))
+    assert flex_fits(
+        time(7, 15), timedelta(minutes=30), bounds=BOUNDS, anchors=[standup], other_flexes=[]
+    )
+    assert flex_fits(
+        time(6, 45), timedelta(minutes=15), bounds=BOUNDS, anchors=[standup], other_flexes=[]
+    )
+
+
+def test_flex_fits_rejects_anchor_overlap() -> None:
+    standup = Anchor(name="Standup", start=time(7, 0), duration=timedelta(minutes=15))
+    assert not flex_fits(
+        time(6, 50), timedelta(minutes=30), bounds=BOUNDS, anchors=[standup], other_flexes=[]
+    )
+
+
+def test_flex_fits_rejects_flex_overlap() -> None:
+    placed = Flex(name="Read", duration=timedelta(minutes=30), start=time(8, 0))
+    assert not flex_fits(
+        time(8, 15), timedelta(minutes=30), bounds=BOUNDS, anchors=[], other_flexes=[placed]
+    )
+
+
+def test_flex_fits_rejects_running_past_sleep() -> None:
+    assert not flex_fits(
+        time(22, 45), timedelta(minutes=30), bounds=BOUNDS, anchors=[], other_flexes=[]
+    )
+
+
+def test_describe_flex_fit_failure_names_sleep_overrun() -> None:
+    message = describe_flex_fit_failure(
+        "Deep work",
+        time(22, 45),
+        timedelta(minutes=30),
+        bounds=BOUNDS,
+        anchors=[],
+        other_flexes=[],
+    )
+    assert message == "'Deep work' would run past sleep (23:00)."
+
+
+def test_describe_flex_fit_failure_names_anchor_overlap() -> None:
+    standup = Anchor(name="Standup", start=time(7, 0), duration=timedelta(minutes=15))
+    message = describe_flex_fit_failure(
+        "Deep work",
+        time(6, 50),
+        timedelta(minutes=30),
+        bounds=BOUNDS,
+        anchors=[standup],
+        other_flexes=[],
+    )
+    assert message == "'Deep work' overlaps Anchor 'Standup' (07:00\u201307:15)."
+
+
+def test_find_next_free_start_returns_first_fit_at_or_after_request() -> None:
+    standup = Anchor(name="Standup", start=time(7, 0), duration=timedelta(minutes=15))
+    next_start = find_next_free_start(
+        timedelta(minutes=30),
+        bounds=BOUNDS,
+        anchors=[standup],
+        other_flexes=[],
+        requested_start=time(6, 50),
+    )
+    assert next_start == time(7, 15)
+
+
+def test_find_next_free_start_falls_back_to_first_fit_in_day() -> None:
+    narrow_bounds = DayBounds(wake="07:00", sleep="08:00")
+    next_start = find_next_free_start(
+        timedelta(minutes=30),
+        bounds=narrow_bounds,
+        anchors=[],
+        other_flexes=[],
+        requested_start=time(7, 45),
+    )
+    assert next_start == time(7, 0)
+
+
+def test_find_next_free_start_returns_none_when_nothing_fits() -> None:
+    narrow_bounds = DayBounds(wake="07:00", sleep="07:20")
+    next_start = find_next_free_start(
+        timedelta(minutes=30),
+        bounds=narrow_bounds,
+        anchors=[],
+        other_flexes=[],
+        requested_start=time(7, 0),
+    )
+    assert next_start is None
+
+
+def test_find_next_free_start_never_offers_a_start_that_runs_past_sleep() -> None:
+    """An Anchor sitting outside day bounds must not open a free window past
+    sleep: the offered start used to be the very start just refused.
+    """
+    late = Anchor(name="Late", start=time(23, 30), duration=timedelta(minutes=30))
+    next_start = find_next_free_start(
+        timedelta(minutes=60),
+        bounds=BOUNDS,
+        anchors=[late],
+        other_flexes=[],
+        requested_start=time(22, 30),
+    )
+    assert next_start == time(6, 30)
+    assert flex_fits(
+        next_start, timedelta(minutes=60), bounds=BOUNDS, anchors=[late], other_flexes=[]
+    )
