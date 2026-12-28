@@ -1167,9 +1167,29 @@ function restoreAutofilled(form, fieldNames) {
       }
     }
 
+    // Marks every item that overlaps another, in place. Every pair is
+    // compared, not only neighbours in start order, so a short Anchor wholly
+    // inside a long one is caught too (spec #176).
+    function markOverlaps(items, wakeClock) {
+      const span = item => [toWakeMin(item.start, wakeClock), toWakeMin(item.end, wakeClock)];
+      items.forEach(item => { item.overlap = false; });
+      for (let i = 0; i < items.length; i += 1) {
+        for (let j = i + 1; j < items.length; j += 1) {
+          const [startA, endA] = span(items[i]);
+          const [startB, endB] = span(items[j]);
+          if (startA < endB && startB < endA) {
+            items[i].overlap = true;
+            items[j].overlap = true;
+          }
+        }
+      }
+    }
+
     // Row-building (gaps, overlap clustering into lanes, sizing) is the
     // shared pure rail.js module (issue #185); this just shapes the
     // Day Template's draft Anchors into the flat occupied-item list it expects.
+    // Templates have no server-side conflict list, so their only warning --
+    // overlapping Anchors -- is marked here.
     function templateRailRows() {
       const occupied = (state.templateDraft.anchors || []).map((item, index) => {
         const durationMin = item.end
@@ -1188,6 +1208,7 @@ function restoreAutofilled(form, fieldNames) {
           activity: item.activity
         };
       });
+      markOverlaps(occupied, state.templateDraft.bounds.wake);
       return buildRailRows(occupied, state.templateDraft.bounds);
     }
 
@@ -1200,11 +1221,13 @@ function restoreAutofilled(form, fieldNames) {
         ? "position:absolute;top:" + posStyle.top + "px;left:" + posStyle.leftPct +
           "%;width:calc(" + posStyle.widthPct + "% - 0.3rem);height:" + heightPxValue + "px"
         : "min-height:" + heightPxValue + "px";
-      return '<button type="button" class="block anchor" data-template-entry="' +
+      return '<button type="button" class="block anchor' + (item.overlap ? " conflict" : "") +
+        '" data-template-entry="' +
         (item.activity ? "activity" : "anchor") + '" data-template-source-kind="anchor" data-template-index="' +
         item.originalIndex + '" style="' + style + '">' +
         '<div class="block-title">' + esc(item.name) + dailyTag + "</div>" +
         (checklistLabel ? '<div class="block-checklist">' + esc(checklistLabel) + "</div>" : "") +
+        (item.overlap ? '<div class="conflict-label">⚠ Overlap</div>' : "") +
         '<div class="block-range">' + esc(startLabel) + "–" + esc(endLabel) +
         " · " + esc(fmtDur(item.durationMin)) + "</div></button>";
     }
