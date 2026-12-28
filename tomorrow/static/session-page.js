@@ -515,6 +515,13 @@ function openUnsavedForm(key) {
       }
     }
 
+    // Says something to a screen reader that the page shows no other way.
+    function announce(message) {
+      const el = document.getElementById("announcer");
+      if (!el) return;
+      el.textContent = message;
+    }
+
     function getToastEl() {
       let el = document.getElementById("toast");
       if (!el) {
@@ -734,7 +741,10 @@ function openUnsavedForm(key) {
         '<span class="cta">' + cta + "</span></button>";
     }
 
-    document.getElementById("armed-bar-cancel").addEventListener("click", () => {
+    // Shared by the armed bar's Cancel button and Esc (user story 57): Esc
+    // closes the innermost thing open, so an armed Flex is only disarmed
+    // once no dialog and no form are open.
+    function disarmFlex() {
       if (state.templateMode) {
         state.templateArmedFlex = null;
         if (state.templateDraft) renderTemplateEntries();
@@ -742,7 +752,14 @@ function openUnsavedForm(key) {
         state.armedFlexId = null;
         if (state.current) render(state.current);
       }
-    });
+    }
+
+    // Whether a Flex is armed for placement in whichever mode is showing.
+    function isFlexArmed() {
+      return state.templateMode ? !!state.templateArmedFlex : !!state.armedFlexId;
+    }
+
+    document.getElementById("armed-bar-cancel").addEventListener("click", disarmFlex);
 
     function renderRail(session) {
       clearGapHover();
@@ -789,9 +806,9 @@ function openUnsavedForm(key) {
           (hasUnsavedItem(item.id) ? unsavedTagHtml() : "") + "</span>" +
           '<span class="meta">' + esc(fmtDur(item.duration_minutes)) + " · unplaced</span>" +
           '<div class="ops">' +
-          '<button type="button" data-edit-flex="' + esc(item.id) + '">Edit</button>' +
-          '<button type="button" data-place="' + esc(item.id) + '">Place</button>' +
-          '<button type="button" data-drop="' + esc(item.id) + '">Drop</button>' +
+          '<button type="button" data-edit-flex="' + esc(item.id) + '" aria-label="Edit ' + esc(item.name) + '">Edit</button>' +
+          '<button type="button" data-place="' + esc(item.id) + '" aria-label="Place ' + esc(item.name) + '">Place</button>' +
+          '<button type="button" data-drop="' + esc(item.id) + '" aria-label="Drop ' + esc(item.name) + '">Drop</button>' +
           "</div></div>"
         ).join("") + "</div>";
     }
@@ -817,8 +834,8 @@ function openUnsavedForm(key) {
           (item.overdue ? ' <span class="overdue-tag">Overdue</span>' : "") +
           (hasUnsavedItem(item.id) ? unsavedTagHtml() : "") +
           "</span>" +
-          '<button type="button" data-promote="' + esc(item.id) + '">Edit</button>' +
-          '<button type="button" data-drop-draft="' + esc(item.id) + '">Drop</button>' +
+          '<button type="button" data-promote="' + esc(item.id) + '" aria-label="Edit ' + esc(item.name) + '">Edit</button>' +
+          '<button type="button" data-drop-draft="' + esc(item.id) + '" aria-label="Drop ' + esc(item.name) + '">Drop</button>' +
           "</div>" +
           (item.note ? '<div class="draft-note">' + esc(item.note) + "</div>" : "") +
           "</div>"
@@ -843,13 +860,70 @@ function openUnsavedForm(key) {
           (hasUnsavedItem(item.id) ? unsavedTagHtml() : "") + "</span>" +
           (item.note ? '<div class="note">' + esc(item.note) + "</div>" : "") +
           '<div class="ops">' +
-          '<button type="button" data-edit-todo="' + esc(item.id) + '">Edit</button>' +
-          '<button type="button" data-drop-todo="' + esc(item.id) + '">Drop</button>' +
+          '<button type="button" data-edit-todo="' + esc(item.id) + '" aria-label="Edit ' + esc(item.name) + '">Edit</button>' +
+          '<button type="button" data-drop-todo="' + esc(item.id) + '" aria-label="Drop ' + esc(item.name) + '">Drop</button>' +
           "</div></div>"
         ).join("") + "</div>";
     }
 
+    // The rail, tray, Drafts and To-dos are fully re-rendered on every
+    // change, which would otherwise drop keyboard focus and scroll position
+    // (user story 56, acceptance: re-rendering keeps focus and scroll
+    // position). A focused row is identified by its stable data attributes,
+    // since ids are not always present (a Gap has no id, only a start).
+    const RERENDER_SCROLL_CONTAINERS = [
+      ".area-flexcol", ".area-draftscol", ".drafts", ".area-centre", ".area-todos", ".tray-chips"
+    ];
+    const RERENDER_FOCUS_ATTRS = [
+      "data-id", "data-start", "data-end", "data-arm", "data-edit-flex", "data-place",
+      "data-drop", "data-promote", "data-drop-draft", "data-edit-todo", "data-drop-todo",
+      "data-blocker-item", "data-template-action", "data-source", "data-index", "data-kind"
+    ];
+
+    // A selector that finds `el` again after its subtree is replaced, or null
+    // when nothing about it is stable enough to match on.
+    function describeFocusable(el) {
+      if (!el || el === document.body || el === document.documentElement) return null;
+      if (el.id) return "#" + CSS.escape(el.id);
+      const parts = [];
+      for (const attr of RERENDER_FOCUS_ATTRS) {
+        if (el.hasAttribute(attr)) parts.push("[" + attr + '="' + CSS.escape(el.getAttribute(attr)) + '"]');
+      }
+      if (!parts.length) return null;
+      return el.tagName.toLowerCase() + parts.join("");
+    }
+
+    // The focused row and every scrollable column's offset, before a render.
+    function captureRerenderFocus() {
+      const descriptor = describeFocusable(document.activeElement);
+      const scroll = RERENDER_SCROLL_CONTAINERS.map(sel => {
+        const el = document.querySelector(sel);
+        return el ? [sel, el.scrollTop] : null;
+      }).filter(Boolean);
+      return { descriptor, scroll };
+    }
+
+    // Puts back what captureRerenderFocus took, on the freshly rendered nodes.
+    function restoreRerenderFocus(captured) {
+      const applyScroll = () => {
+        for (const [sel, top] of captured.scroll) {
+          const el = document.querySelector(sel);
+          if (el) el.scrollTop = top;
+        }
+      };
+      applyScroll();
+      if (captured.descriptor) {
+        const el = document.querySelector(captured.descriptor);
+        // preventScroll, because the point is to put focus back exactly
+        // where the scroll position above already left it, not to let the
+        // browser's default focus-follows-scroll pull the column again.
+        if (el) el.focus({ preventScroll: true });
+      }
+      applyScroll();
+    }
+
     function render(session) {
+      const focusCapture = captureRerenderFocus();
       state.current = session;
       pruneUnsavedForMissingItems(session);
       if (state.armedFlexId) {
@@ -930,6 +1004,7 @@ function openUnsavedForm(key) {
       renderTodos(session);
       renderBlockers(session);
       setChromeEnabled();
+      restoreRerenderFocus(focusCapture);
     }
 
     function renderTemplateOffer(session) {
@@ -1045,7 +1120,35 @@ function openUnsavedForm(key) {
       return window.matchMedia("(min-width: 1080px)").matches;
     }
 
+    // Closing a form or dialog returns focus to its opener, or to the
+    // nearest remaining item if the opener is gone (user story 56). A
+    // re-render replaces the whole DOM subtree, so the opener node itself
+    // is never still around; its descriptor is matched against the fresh
+    // nodes instead.
+    let sheetOpenerDescriptor = null;
+
+    // The first item still on the page, in document order, preferring a real
+    // item over the page chrome, so that focus lands somewhere a planner can
+    // carry on from rather than on <body>.
+    function focusNearestRemaining() {
+      const candidate = document.querySelector(
+        "[data-blocker-item], .flex-chip, .draft-chip, .todo-chip"
+      );
+      if (candidate) {
+        candidate.focus();
+        return;
+      }
+      for (const id of ["stamp-anchor", "stamp-flex", "stamp-draft", "stamp-todo", "submit"]) {
+        const el = document.getElementById(id);
+        if (el) {
+          el.focus();
+          return;
+        }
+      }
+    }
+
     function openSheet(html, kind, isPicker) {
+      sheetOpenerDescriptor = describeFocusable(document.activeElement);
       captureUnsavedFromOpenForm();
       const sheet = document.getElementById("sheet");
       sheet.innerHTML = html;
@@ -1072,6 +1175,11 @@ function openUnsavedForm(key) {
     }
 
     function closeSheet() {
+      // mutate() calls this after every request whether or not a sheet was
+      // ever open, so focus is only ever handed back when there was
+      // something open to close -- otherwise a plain Undo would steal focus
+      // away to "the nearest remaining item" for no reason.
+      const wasOpen = state.sheetOpen;
       captureUnsavedFromOpenForm();
       const dialog = document.getElementById("sheet-backdrop");
       const host = document.getElementById("form-host");
@@ -1082,6 +1190,15 @@ function openUnsavedForm(key) {
       state.sheetOpen = false;
       state.sheetKind = null;
       setChromeEnabled();
+      if (!wasOpen) return;
+      const descriptor = sheetOpenerDescriptor;
+      sheetOpenerDescriptor = null;
+      const opener = descriptor && document.querySelector(descriptor);
+      if (opener) {
+        opener.focus();
+      } else {
+        focusNearestRemaining();
+      }
     }
 
     function durationFields(start, durationMin, startLabelId) {
@@ -1711,6 +1828,7 @@ function openUnsavedForm(key) {
     }
 
     function renderTemplateEntries() {
+      const focusCapture = captureRerenderFocus();
       clearGapHover();
       renderBounds(state.templateDraft.bounds);
       const wakeClock = state.templateDraft.bounds.wake;
@@ -1731,6 +1849,7 @@ function openUnsavedForm(key) {
 
       renderArmedBar();
       renderTemplateTray();
+      restoreRerenderFocus(focusCapture);
     }
 
     function renderTemplateTray() {
@@ -1749,27 +1868,29 @@ function openUnsavedForm(key) {
         const isArmed = state.templateArmedFlex && state.templateArmedFlex.source === "flex" && state.templateArmedFlex.index === index;
         const armedClass = isArmed ? " armed" : "";
         const dailyTag = entry.daily ? '<span class="daily-tag">🔁 daily</span>' : "";
+        const name = templateEntryName(entry, index, "flex");
         return '<div class="flex-chip' + armedClass + '" data-template-chip="true" data-source="flex" data-index="' + index + '">' +
-          '<span class="name">' + esc(templateEntryName(entry, index, "flex")) + dailyTag + '</span>' +
+          '<span class="name">' + esc(name) + dailyTag + '</span>' +
           '<span class="meta">' + esc(fmtDur(templateEntryDuration(entry, "flex"))) + ' · unplaced</span>' +
           '<div class="ops">' +
-          '<button type="button" data-template-action="edit" data-source="flex" data-index="' + index + '">Edit</button>' +
-          '<button type="button" data-template-action="place" data-source="flex" data-index="' + index + '">Place</button>' +
-          '<button type="button" data-template-action="change-duration" data-source="flex" data-index="' + index + '">Change Duration</button>' +
-          '<button type="button" data-template-action="drop" data-source="flex" data-index="' + index + '">Drop</button>' +
+          '<button type="button" data-template-action="edit" data-source="flex" data-index="' + index + '" aria-label="Edit ' + esc(name) + '">Edit</button>' +
+          '<button type="button" data-template-action="place" data-source="flex" data-index="' + index + '" aria-label="Place ' + esc(name) + '">Place</button>' +
+          '<button type="button" data-template-action="change-duration" data-source="flex" data-index="' + index + '" aria-label="Change duration of ' + esc(name) + '">Change Duration</button>' +
+          '<button type="button" data-template-action="drop" data-source="flex" data-index="' + index + '" aria-label="Drop ' + esc(name) + '">Drop</button>' +
           '</div></div>';
       });
 
       const dailyChips = daily.map((entry, index) => {
         const isArmed = state.templateArmedFlex && state.templateArmedFlex.source === "daily" && state.templateArmedFlex.index === index;
         const armedClass = isArmed ? " armed" : "";
+        const name = templateEntryName(entry, index, "daily");
         return '<div class="flex-chip' + armedClass + '" data-template-chip="true" data-source="daily" data-index="' + index + '">' +
-          '<span class="name">' + esc(templateEntryName(entry, index, "daily")) + '<span class="daily-tag">🔁 daily</span></span>' +
+          '<span class="name">' + esc(name) + '<span class="daily-tag">🔁 daily</span></span>' +
           '<span class="meta">' + esc(fmtDur(templateEntryDuration(entry, "daily"))) + ' · unplaced</span>' +
           '<div class="ops">' +
-          '<button type="button" data-template-action="place" data-source="daily" data-index="' + index + '">Place</button>' +
-          '<button type="button" data-template-action="change-duration" data-source="daily" data-index="' + index + '">Change Duration</button>' +
-          '<button type="button" data-template-action="drop" data-source="daily" data-index="' + index + '">Drop</button>' +
+          '<button type="button" data-template-action="place" data-source="daily" data-index="' + index + '" aria-label="Place ' + esc(name) + '">Place</button>' +
+          '<button type="button" data-template-action="change-duration" data-source="daily" data-index="' + index + '" aria-label="Change duration of ' + esc(name) + '">Change Duration</button>' +
+          '<button type="button" data-template-action="drop" data-source="daily" data-index="' + index + '" aria-label="Drop ' + esc(name) + '">Drop</button>' +
           '</div></div>';
       });
 
@@ -1783,6 +1904,9 @@ function openUnsavedForm(key) {
       if (!state.templateArmedFlex) return;
       const { source, index } = state.templateArmedFlex;
       state.templateArmedFlex = null;
+      const placed = source === "flex"
+        ? state.templateDraft.flexes[index]
+        : state.templateDraft.dailyActivities[index];
       if (source === "flex") {
         const entry = state.templateDraft.flexes.splice(index, 1)[0];
         entry.start = start;
@@ -1803,6 +1927,7 @@ function openUnsavedForm(key) {
       }
       markTemplateDirty();
       renderTemplateEntries();
+      announce(placementMessage(templateEntryName(placed, index, source), start, state.templateDraft.bounds.wake));
     }
 
     function templateSheetChangeDuration(source, index) {
@@ -1911,6 +2036,9 @@ function openUnsavedForm(key) {
         el.className = "field-error";
         container.insertBefore(el, container.firstChild);
       }
+      // Refusals are announced (issue #193): the message appears in a form
+      // the planner is already in, where nothing else would speak it.
+      el.setAttribute("role", "alert");
       el.textContent = message;
       el.hidden = false;
       const staleAction = container.querySelector(".field-error-fix");
@@ -2037,12 +2165,19 @@ function openUnsavedForm(key) {
 
     async function placeFlexAt(itemId, start) {
       clearGapHover();
+      const item = findFlex(itemId);
       state.armedFlexId = null;
-      await mutate("/api/place", { id: itemId, start: start }, {
-        onError: data => {
-          showFitRefusal(data, () => placeFlexAt(itemId, data.next_free_start));
+      const data = await mutate("/api/place", { id: itemId, start: start }, {
+        onError: refusal => {
+          showFitRefusal(refusal, () => placeFlexAt(itemId, refusal.next_free_start));
         }
       });
+      if (data) announce(placementMessage(item && item.name, start, data.bounds.wake));
+    }
+
+    // What a placement says: the item and where it landed, for the announcer.
+    function placementMessage(name, start, wakeClock) {
+      return "Placed " + (name || "Flex") + " at " + clockLabel(start, wakeClock) + ".";
     }
 
     async function promoteChecklist(itemId, itemKind) {
@@ -2701,22 +2836,66 @@ function openUnsavedForm(key) {
       }
     });
 
+    // Single letters are ignored in inputs, text areas, selects, editable
+    // content and open dialogs (acceptance criterion; stories 16, 58).
     function isTypingTarget(target) {
-      return !!(target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA"));
+      return !!(target && (
+        target.tagName === "INPUT" ||
+        target.tagName === "TEXTAREA" ||
+        target.tagName === "SELECT" ||
+        target.isContentEditable
+      ));
     }
 
+    // Whether any native modal dialog (the form host or a picker) is open.
     function isAnyDialogOpen() {
-      return document.getElementById("library-picker").open;
+      return Array.prototype.some.call(document.querySelectorAll("dialog"), dialog => dialog.open);
+    }
+
+    // The form inside the open form host that `target` sits in, or null when
+    // no form is open or focus is outside it. Cmd/Ctrl+Enter saves that form
+    // and otherwise Submits (story 28).
+    function focusedFormInSheet(target) {
+      if (!state.sheetOpen) return null;
+      const sheet = document.getElementById("sheet");
+      return sheet.contains(target) ? target.closest("form") : null;
     }
 
     document.addEventListener("keydown", event => {
       if (sessionClosed) return;
-      if (event.key === "Escape" && state.sheetOpen) {
-        closeSheet();
-        return;
-      }
       const key = event.key.toLowerCase();
       const modifier = event.metaKey || event.ctrlKey;
+      // Cmd/Ctrl+Enter saves the open form when focus is inside it, and
+      // otherwise Submits (acceptance criterion; story 28). Undo and Redo
+      // keep their own keys below.
+      if (modifier && event.key === "Enter") {
+        const openForm = focusedFormInSheet(event.target);
+        if (openForm) {
+          event.preventDefault();
+          openForm.requestSubmit();
+          return;
+        }
+        if (!state.templateMode) {
+          event.preventDefault();
+          trySubmit();
+        }
+        return;
+      }
+      // Esc closes an open dialog, then the form, then disarms (acceptance
+      // criterion; story 57): each press backs out one layer. The Library
+      // picker is the only dialog that is not the form host, so it comes
+      // first; the form host covers both its wide inline and its narrow
+      // dialog rendering.
+      if (event.key === "Escape") {
+        if (document.getElementById("library-picker").open) {
+          closeLibraryPicker();
+        } else if (state.sheetOpen) {
+          closeSheet();
+        } else if (isFlexArmed()) {
+          disarmFlex();
+        }
+        return;
+      }
       if (!modifier) {
         if (state.sheetOpen || isAnyDialogOpen()) return;
         if (isTypingTarget(event.target)) return;

@@ -839,17 +839,21 @@
       }
       .layout > * { margin-bottom: 0; }
       .area-dateweather { grid-area: dateweather; }
-      .area-flexcol { grid-area: flexcol; min-height: 0; overflow-y: auto; }
-      .area-draftscol { grid-area: draftscol; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; }
-      .area-draftscol .drafts { flex: 1; min-height: 0; overflow-y: auto; }
-      .area-centre { grid-area: centre; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; }
+      /* overflow-anchor is off on every column that is fully re-rendered on
+         every change: scroll-anchoring would otherwise nudge scrollTop to
+         compensate for the replaced content, fighting the explicit scroll
+         restore in captureRerenderFocus/restoreRerenderFocus. */
+      .area-flexcol { grid-area: flexcol; min-height: 0; overflow-y: auto; overflow-anchor: none; }
+      .area-draftscol { grid-area: draftscol; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; overflow-anchor: none; }
+      .area-draftscol .drafts { flex: 1; min-height: 0; overflow-y: auto; overflow-anchor: none; }
+      .area-centre { grid-area: centre; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; overflow-anchor: none; }
       .area-centre .rail-wrap { flex: 1; }
       .area-submit { grid-area: submit; }
       /* The form host: the rail stays visible beside it, never covered. */
       .area-form { grid-area: form; min-height: 0; overflow-y: auto; max-height: 48vh; }
       .area-blockers { grid-area: blockers; min-height: 0; overflow-y: auto; }
-      .area-todos { grid-area: todos; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; }
-      .area-todos .tray-chips { flex: 1; min-height: 0; overflow-y: auto; }
+      .area-todos { grid-area: todos; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; overflow-anchor: none; }
+      .area-todos .tray-chips { flex: 1; min-height: 0; overflow-y: auto; overflow-anchor: none; }
     }
 
     @keyframes toastSlideIn {
@@ -997,6 +1001,11 @@
     <span class="toast-message"></span>
     <button type="button" class="toast-action" hidden></button>
   </div>
+
+  <!-- Announcements with nothing to show on screen: placing a Flex redraws
+       the rail silently, so a screen reader user is told where it landed
+       (issue #193). Toasts and refusals announce themselves. -->
+  <p id="announcer" class="sr-only" role="status" aria-live="polite"></p>
 
   <div id="server-down" class="server-down" role="alert" hidden>
     <span>Session server isn't running. Run <code>uv run tomorrow</code> to start it.</span>
