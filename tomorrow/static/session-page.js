@@ -635,10 +635,16 @@ function restoreAutofilled(form, fieldNames) {
       const row = document.createElement("div");
       row.className = "library-row";
       const text = document.createElement("span");
-      text.innerHTML = '<span class="library-row-label"></span>' +
-        (meta ? '<span class="library-row-meta"></span>' : "");
-      text.querySelector(".library-row-label").textContent = label;
-      if (meta) text.querySelector(".library-row-meta").textContent = meta;
+      const labelEl = document.createElement("span");
+      labelEl.className = "library-row-label";
+      labelEl.textContent = label;
+      text.appendChild(labelEl);
+      if (meta) {
+        const metaEl = document.createElement("span");
+        metaEl.className = "library-row-meta";
+        metaEl.textContent = meta;
+        text.appendChild(metaEl);
+      }
       const button = document.createElement("button");
       button.type = "button";
       button.textContent = buttonLabel;
@@ -647,6 +653,14 @@ function restoreAutofilled(form, fieldNames) {
       row.appendChild(text);
       row.appendChild(button);
       return { row, button };
+    }
+
+    async function performLibraryAction(path, payload, errorEl) {
+      const result = await mutate(path, payload, data => {
+        errorEl.textContent = data.error || "Something went wrong.";
+        errorEl.hidden = false;
+      });
+      if (result) closeLibraryPicker();
     }
 
     async function renderLibraryPicker() {
@@ -668,13 +682,8 @@ function restoreAutofilled(form, fieldNames) {
           ? ("Anchor · " + activity.start)
           : ("Flex" + (activity.duration_minutes ? (" · " + activity.duration_minutes + " min") : ""));
         const { row, button } = libraryRow(activity.name, meta, "Add");
-        button.addEventListener("click", async () => {
-          const result = await mutate(
-            "/api/activity-template/insert",
-            { activity_id: activity.id },
-            data => { errorEl.textContent = data.error || "Something went wrong."; errorEl.hidden = false; }
-          );
-          if (result) closeLibraryPicker();
+        button.addEventListener("click", () => {
+          performLibraryAction("/api/activity-template/insert", { activity_id: activity.id }, errorEl);
         });
         activityList.appendChild(row);
       });
@@ -695,13 +704,8 @@ function restoreAutofilled(form, fieldNames) {
           "Apply",
           { disabled: blockedByOwnItems, title: blockedByOwnItems ? reasonEl.textContent : "" }
         );
-        button.addEventListener("click", async () => {
-          const result = await mutate(
-            "/api/template",
-            { action: "apply_named", template_id: template.id },
-            data => { errorEl.textContent = data.error || "Something went wrong."; errorEl.hidden = false; }
-          );
-          if (result) closeLibraryPicker();
+        button.addEventListener("click", () => {
+          performLibraryAction("/api/template", { action: "apply_named", template_id: template.id }, errorEl);
         });
         dayList.appendChild(row);
       });
