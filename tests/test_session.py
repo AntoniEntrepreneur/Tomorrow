@@ -869,6 +869,45 @@ def test_session_view_reports_structured_conflicts_for_rail_items_only(
     )
 
 
+def test_session_view_reports_every_blocker_as_a_structured_entry(
+    tmp_path: Path,
+) -> None:
+    """Unlike `conflicts` (rail-only, for the amber pre-Submit marks), every
+    blocker that can hold up Submit -- including an unfinished Draft and an
+    unplaced Flex -- comes back as a structured entry with ids, for the
+    lasting list shown after a blocked Submit."""
+
+    _write_defaults(tmp_path)
+    _write_session(
+        tmp_path,
+        {
+            "plan_date": "2026-08-11",
+            "bounds": {"wake": "06:30", "sleep": "23:00"},
+            "template_offer": "pending",
+            "drafts": [{"id": "draft-1", "name": "Call dentist"}],
+            "anchors": [
+                {"id": "gym", "name": "Gym", "start": "07:00", "duration_minutes": 60},
+                {"id": "call", "name": "Call", "start": "07:30", "duration_minutes": 30},
+            ],
+            "flexes": [{"id": "sauna", "name": "Sauna", "duration_minutes": 30}],
+            "undo": {"past": [], "future": []},
+        },
+    )
+
+    view = session_view(tmp_path, output_dir=tmp_path / "Desktop", now=datetime(2026, 8, 10, 22, 0))
+
+    by_kind = {entry["kind"]: entry for entry in view["blocker_entries"]}
+    assert by_kind["anchor_overlap"]["item_ids"] == ["gym", "call"]
+    assert by_kind["draft_unfinished"]["item_ids"] == ["draft-1"]
+    assert "Drop it" in by_kind["draft_unfinished"]["message"]
+    assert by_kind["flex_unplaced"]["item_ids"] == ["sauna"]
+    assert {entry["kind"] for entry in view["blocker_entries"]} == {
+        "anchor_overlap",
+        "draft_unfinished",
+        "flex_unplaced",
+    }
+
+
 def test_submit_of_blank_session_writes_plan_html(tmp_path: Path) -> None:
     _write_defaults(tmp_path)
 

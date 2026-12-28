@@ -2,4 +2,8 @@
 
 ## Bullet list:
 
-- The red warnings should only displayed if tried to submit a plan
+- (none outstanding)
+
+## Shipped
+
+- The red warnings should only displayed if tried to submit a plan — see "Behavior to preserve" in `PRODUCT.md`.

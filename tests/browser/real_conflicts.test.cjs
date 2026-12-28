@@ -1,17 +1,8 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
-const { setupRealServerBrowserTest } = require("./real_server.cjs");
+const { setupRealServerBrowserTest, addAnchor } = require("./real_server.cjs");
 
 const env = setupRealServerBrowserTest();
-
-async function addAnchor(page, { name, start, duration }) {
-  await page.locator("#stamp-anchor").click();
-  await page.locator("#add-anchor [name=name]").fill(name);
-  await page.locator("#add-anchor [name=start]").fill(start);
-  await page.locator("#add-anchor [name=duration_minutes]").fill(String(duration));
-  await page.locator("#add-anchor button[type=submit]").click();
-  await page.locator(`text=${name}`).waitFor();
-}
 
 test("overlapping Anchors are marked amber with a label while building, before Submit", async () => {
   const { browser, baseUrl } = env;

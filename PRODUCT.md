@@ -55,6 +55,7 @@ A Plan is a one-shot artifact for its day. Mid-day reshuffling is out of scope, 
 **Behavior to preserve**
 
 - To-dos never block Submit and do not carry over to the next Session.
+- Warnings appear only after an attempted Submit (shipped; formerly an undecided improvement). Before the first attempt the Session shows no blocker list and rail conflicts are amber. After a blocked Submit a lasting list sits under Submit, titled with the number left, each entry going to its item; rail conflicts turn red, and the list shrinks to nothing as things are resolved.
 - Drop applies to Anchors, Flex, Drafts and To-dos. A Dropped item leaves no trace on the Plan. Drop and Reset show a toast naming what happened, with an Undo action.
 - Undo and Redo cover Session changes, including Drop and Reset, but never touch a written Plan.
 - Editing the library never changes a Plan already written.
@@ -66,10 +67,6 @@ A Plan is a one-shot artifact for its day. Mid-day reshuffling is out of scope, 
 - Python with Jinja2 on a local HTTP server, plus plain HTML, CSS and JavaScript modules. There is no frontend framework or build step.
 - Personal data is stored as plain files under `data/`, with no accounts or hosting (ADR 0001).
 - Browser tests in `tests/browser/` exercise the pages with Playwright.
-
-**Undecided**
-
-- `docs/improvements.md` proposes showing red warnings only after an attempted Submit. Treat this as a wanted improvement, not current behavior.
 
 ## Brand Commitments
 

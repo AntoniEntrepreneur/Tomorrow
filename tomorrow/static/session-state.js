@@ -9,7 +9,11 @@ export const state = {
   sheetOpen: false,
   sheetKind: null,
   armedFlexId: null,
-  latestSuggestRequest: 0
+  latestSuggestRequest: 0,
+  // Set the first time Submit is pressed. Drives the lasting blocker list:
+  // nothing shows before a Submit attempt, and it resets once the list
+  // reaches zero so the page is back to its pre-Submit state.
+  submitAttempted: false
 };
 
 export function request(path, { method = "GET", body } = {}) {

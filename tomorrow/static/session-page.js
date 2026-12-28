@@ -275,37 +275,42 @@ function restoreAutofilled(form, fieldNames) {
       return state.sheetKind === "edit";
     }
 
-    const BLOCKER_FLASH_MS = 5000;
-    let blockerFlashTimer = null;
-
-    function blockersEl() {
-      return document.getElementById("blockers");
+    // Brings a blocker's item into view and into focus, wherever it is drawn:
+    // the rail, the unplaced-Flex tray and the Drafts list all tag the item
+    // with `data-blocker-item`, so an open form's `data-id` cannot shadow it.
+    function focusBlockedItem(itemId) {
+      const el = document.querySelector('[data-blocker-item="' + CSS.escape(itemId) + '"]');
+      if (!el) return;
+      el.scrollIntoView({ block: "center" });
+      el.focus();
     }
 
-    function hideBlockers() {
-      if (blockerFlashTimer) {
-        clearTimeout(blockerFlashTimer);
-        blockerFlashTimer = null;
-      }
-      const el = blockersEl();
-      el.textContent = "";
-      el.hidden = true;
+    // One entry of the list: a button that goes to its item, or plain text
+    // for a page-level problem (no item_ids) with nothing to go to.
+    function blockerEntryHtml(entry) {
+      const itemId = (entry.item_ids || [])[0];
+      const body = esc(entry.message);
+      if (!itemId) return '<li><span class="blocker-entry">' + body + "</span></li>";
+      return '<li><button type="button" class="blocker-entry" data-focus-item="' +
+        esc(itemId) + '">' + body + "</button></li>";
     }
 
-    function flashBlockers(blockers) {
-      if (!blockers.length) return;
-      hideBlockers();
-      const el = blockersEl();
-      el.textContent = blockers.join(" ");
-      el.hidden = false;
-      blockerFlashTimer = setTimeout(hideBlockers, BLOCKER_FLASH_MS);
+    // The lasting list shown under Submit (user stories 22-25, 29): nothing
+    // before the first Submit attempt, titled with the number left, each
+    // entry linking to its item, and gone once nothing is left.
+    function renderBlockers(session) {
+      const entries = isBlocked(session) ? session.blocker_entries : [];
+      document.getElementById("blockers").hidden = !entries.length;
+      document.getElementById("blockers-list").innerHTML = entries.map(blockerEntryHtml).join("");
+      if (!entries.length) return;
+      document.getElementById("blockers-title").textContent =
+        entries.length === 1 ? "1 thing left to resolve" : entries.length + " things left to resolve";
     }
 
-    // A showing caption describes the Submit attempt that raised it. Once the
-    // Session moves on, it is stale — drop it rather than let it run its 5s out.
-    function dropStaleBlockers(blockers) {
-      const el = blockersEl();
-      if (!el.hidden && el.textContent !== blockers.join(" ")) hideBlockers();
+    // Whether the page is in its post-Submit state: Submit was pressed and
+    // something still blocks it, so conflicts show red rather than amber.
+    function isBlocked(session) {
+      return state.submitAttempted && (session.blocker_entries || []).length > 0;
     }
 
     const TOAST_TIMEOUT_MS = 3000;
@@ -434,6 +439,7 @@ function restoreAutofilled(form, fieldNames) {
 
     function renderRail(session) {
       clearGapHover();
+      const blocked = isBlocked(session);
       const wakeClock = session.bounds.wake;
       const total = Math.max(1, toWakeMin(session.bounds.sleep, wakeClock));
       document.getElementById("rail").innerHTML = railRows(session).map(row => {
@@ -453,16 +459,17 @@ function restoreAutofilled(form, fieldNames) {
         const icloudTag = row.source === "icloud" ? '<span class="icloud-tag">📅 iCloud</span>' : "";
         const dailyTag = row.source === "daily" ? '<span class="daily-tag">🔁 daily</span>' : "";
         const conflicts = row.conflicts || [];
-        const conflictClass = conflicts.length ? " conflict" : "";
+        const conflictClass = conflicts.length ? " conflict" + (blocked ? " blocked" : "") : "";
         const beyondClass = row.beyond ? " beyond-rail" : "";
         const conflictLabel = conflicts.length
-          ? '<div class="conflict-label" title="' +
+          ? '<div class="conflict-label' + (blocked ? " blocked" : "") + '" title="' +
             esc(conflicts.map(entry => entry.message).join(" ")) + '">⚠ ' +
             esc(conflicts.map(entry => CONFLICT_LABELS[entry.kind] || "Conflict").join(", ")) +
             "</div>"
           : "";
         return '<button type="button" class="block ' + row.kind + conflictClass + beyondClass +
-          '" data-kind="' + row.kind + '" data-id="' + esc(row.id) + '" style="min-height:' +
+          '" data-kind="' + row.kind + '" data-id="' + esc(row.id) +
+          '" data-blocker-item="' + esc(row.id) + '" style="min-height:' +
           heightPx(row.durationMin, total, 52) + 'px">' +
           '<span class="time-tag">' + esc(startLabel) + "</span>" +
           '<div class="block-title">' + esc(row.name) + icloudTag + dailyTag + "</div>" +
@@ -475,6 +482,7 @@ function restoreAutofilled(form, fieldNames) {
 
     function renderTray(session) {
       const unplaced = (session.flexes || []).filter(item => !item.start);
+      const blocked = isBlocked(session);
       const tray = document.getElementById("tray");
       if (!unplaced.length) {
         tray.classList.add("empty");
@@ -488,7 +496,9 @@ function restoreAutofilled(form, fieldNames) {
         '<div class="tray-label">Unplaced Flex — Place / Change Duration / Drop any time</div>' +
         '<div class="tray-chips">' + unplaced.map(item =>
           '<div class="flex-chip' + (state.armedFlexId === item.id ? " armed" : "") +
-          '" data-arm="' + esc(item.id) + '">' +
+          (blocked ? " blocked" : "") +
+          '" tabindex="-1" data-arm="' + esc(item.id) +
+          '" data-blocker-item="' + esc(item.id) + '">' +
           '<span class="name">' + esc(item.name) +
           (item.source === "daily" ? '<span class="daily-tag">🔁 daily</span>' : "") + "</span>" +
           '<span class="meta">' + esc(fmtDur(item.duration_minutes)) + " · unplaced</span>" +
@@ -502,6 +512,7 @@ function restoreAutofilled(form, fieldNames) {
 
     function renderDrafts(session) {
       const drafts = session.drafts || [];
+      const blocked = isBlocked(session);
       const list = document.getElementById("drafts");
       if (!drafts.length) {
         list.classList.add("empty");
@@ -512,7 +523,8 @@ function restoreAutofilled(form, fieldNames) {
       list.innerHTML =
         '<div class="drafts-label">Drafts</div>' +
         drafts.map(item =>
-          '<div class="draft-chip">' +
+          '<div class="draft-chip' + (blocked ? " blocked" : "") + '" tabindex="-1" data-blocker-item="' +
+          esc(item.id) + '">' +
           '<div class="row"><span>' + esc(item.name) +
           (item.source === "icloud" ? ' <span class="icloud-tag">📅 iCloud</span>' : "") +
           (item.overdue ? ' <span class="overdue-tag">Overdue</span>' : "") +
@@ -557,6 +569,9 @@ function restoreAutofilled(form, fieldNames) {
         );
         if (!stillUnplaced) state.armedFlexId = null;
       }
+      // Nothing left to resolve: the page returns to its pre-Submit state, so
+      // a later conflict is amber again until Submit is pressed once more.
+      if (!(session.blocker_entries || []).length) state.submitAttempted = false;
       document.title = session.plan_date_label;
       document.getElementById("plan-date").textContent = session.plan_date_label;
       const weatherEl = document.getElementById("weather");
@@ -604,7 +619,6 @@ function restoreAutofilled(form, fieldNames) {
         if (session.weather_one_liner) weatherBits.push(esc(session.weather_one_liner));
         weatherEl.innerHTML = weatherBits.join(" · ");
       }
-      dropStaleBlockers(session.blockers || []);
       document.getElementById("wake-cap").textContent = "↑ " + session.bounds.wake + " wake";
       document.getElementById("sleep-cap").textContent =
         clockLabel(session.bounds.sleep, session.bounds.wake) + " sleep ↓";
@@ -613,6 +627,7 @@ function restoreAutofilled(form, fieldNames) {
       renderDrafts(session);
       renderTray(session);
       renderTodos(session);
+      renderBlockers(session);
       setChromeEnabled();
     }
 
@@ -2244,9 +2259,10 @@ function restoreAutofilled(form, fieldNames) {
 
     async function trySubmit() {
       if (submitting || sessionClosed) return;
+      state.submitAttempted = true;
       const blockers = (state.current && state.current.blockers) || [];
       if (blockers.length > 0) {
-        flashBlockers(blockers);
+        render(state.current);
         return;
       }
       submitting = true;
@@ -2258,9 +2274,7 @@ function restoreAutofilled(form, fieldNames) {
         return;
       }
       if (response.status === 409) {
-        const session = await response.json();
-        render(session);
-        flashBlockers(session.blockers || []);
+        render(await response.json());
         resetSubmitButton();
         return;
       }
@@ -2272,6 +2286,11 @@ function restoreAutofilled(form, fieldNames) {
     }
 
     submitButton.addEventListener("click", trySubmit);
+
+    document.getElementById("blockers").addEventListener("click", event => {
+      const button = event.target.closest("[data-focus-item]");
+      if (button) focusBlockedItem(button.dataset.focusItem);
+    });
 
     document.getElementById("reset").addEventListener("click", async () => {
       if (sessionClosed) return;

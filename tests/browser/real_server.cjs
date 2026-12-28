@@ -68,6 +68,17 @@ async function stopRealServer(server) {
   cleanupTempDir(server.outputDir);
 }
 
+// Adds an Anchor through the page's own add form, the way an owner would,
+// and waits for it to appear on the rail.
+async function addAnchor(page, { name, start, duration }) {
+  await page.locator("#stamp-anchor").click();
+  await page.locator("#add-anchor [name=name]").fill(name);
+  await page.locator("#add-anchor [name=start]").fill(start);
+  await page.locator("#add-anchor [name=duration_minutes]").fill(String(duration));
+  await page.locator("#add-anchor button[type=submit]").click();
+  await page.locator(`text=${name}`).waitFor();
+}
+
 function setupRealServerBrowserTest(options) {
   const env = { browser: null, server: null, baseUrl: null, repoRoot: null, outputDir: null };
 
@@ -91,6 +102,7 @@ function setupRealServerBrowserTest(options) {
 }
 
 module.exports = {
+  addAnchor,
   startRealServer,
   stopRealServer,
   setupRealServerBrowserTest,
