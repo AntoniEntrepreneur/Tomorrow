@@ -88,6 +88,8 @@ test("Gap split-half placement dispatches place request at start or wake-relativ
   await page.close();
 });
 
+// Issue #190, story 10: a Gap too short for the armed Flex is refused before
+// it is tried, rather than by a toast after the click.
 test("A Gap too short for the armed Flex is disabled with the reason, and cannot be placed into", async () => {
   const { browser, baseUrl } = env;
   const page = await browser.newPage();
@@ -335,6 +337,129 @@ test("Place into this Gap sheet offers At start and At end actions and prioritiz
   await midnightEndBtn.click();
   const req3 = await placeReq3;
   assert.deepEqual(req3.postDataJSON(), { id: "flex-1", start: "23:30" });
+
+  assert.deepEqual(pageErrors, []);
+  await page.close();
+});
+
+// Issue #190, story 50: choosing Place arms the Flex instead of opening the
+// old Place sheet, and the bar above the rail names it and offers Cancel.
+test("Place arms the Flex and names it in a bar whose Cancel disarms it", async () => {
+  const { browser, baseUrl } = env;
+  const page = await browser.newPage();
+  const pageErrors = [];
+  page.on("pageerror", error => pageErrors.push(error.message));
+  const current = {
+    ...sessionView(),
+    bounds: { wake: "07:00", sleep: "23:00", sleep_is_next_day: false },
+    anchors: [
+      { id: "anchor-1", name: "Morning Meeting", start: "08:00", duration_minutes: 60, checklist: null }
+    ],
+    flexes: [{ id: "flex-1", name: "Deep Work", duration_minutes: 60, start: null }]
+  };
+  await page.route("**/api/**", route => route.fulfill({ json: current }));
+
+  await page.goto(baseUrl);
+  await page.getByText("Morning Meeting", { exact: true }).waitFor();
+
+  const chip = page.locator('[data-arm="flex-1"]');
+  const bar = page.locator("#armed-bar");
+  assert.equal(await bar.isHidden(), true);
+
+  await page.locator('[data-place="flex-1"]').click();
+  assert.equal(await chip.evaluate(el => el.classList.contains("armed")), true);
+  assert.equal(await bar.isHidden(), false);
+  assert.equal(await page.locator("#armed-bar-label").textContent(), "Placing Deep Work");
+  // No Place sheet: arming is the whole interaction now.
+  assert.equal(await page.locator("#sheet form").count(), 0);
+
+  await page.locator("#armed-bar-cancel").click();
+  assert.equal(await chip.evaluate(el => el.classList.contains("armed")), false);
+  assert.equal(await bar.isHidden(), true);
+
+  assert.deepEqual(pageErrors, []);
+  await page.close();
+});
+
+// Issue #190, story 51: placing from the keyboard, so that a Gap can be
+// filled without aiming at one of its halves with the mouse.
+test("On a focused Gap, Enter places the armed Flex at its start and Shift+Enter at its end", async () => {
+  const { browser, baseUrl } = env;
+  const page = await browser.newPage();
+  const pageErrors = [];
+  page.on("pageerror", error => pageErrors.push(error.message));
+  const current = {
+    ...sessionView(),
+    bounds: { wake: "07:00", sleep: "23:00", sleep_is_next_day: false },
+    anchors: [
+      { id: "anchor-1", name: "Morning Meeting", start: "08:00", duration_minutes: 60, checklist: null }
+    ],
+    flexes: [{ id: "flex-1", name: "Deep Work", duration_minutes: 60, start: null }]
+  };
+  await page.route("**/api/**", route => route.fulfill({ json: current }));
+
+  await page.goto(baseUrl);
+  await page.getByText("Morning Meeting", { exact: true }).waitFor();
+
+  // The afternoon Gap runs 09:00 to 23:00, so its end places the 60-minute
+  // Flex at 22:00.
+  for (const [modifier, expectedStart] of [["Enter", "09:00"], ["Shift+Enter", "22:00"]]) {
+    await page.locator('[data-arm="flex-1"] .name').click();
+    const gap = page.locator('[data-kind="gap"][data-start="09:00"]');
+    await gap.focus();
+    const placeRequest = page.waitForRequest(req => req.url().endsWith("/api/place"));
+    await page.keyboard.press(modifier);
+    assert.deepEqual((await placeRequest).postDataJSON(), { id: "flex-1", start: expectedStart });
+  }
+
+  assert.deepEqual(pageErrors, []);
+  await page.close();
+});
+
+// Issue #190, story 52: filling time from the other direction -- click the
+// Gap first, then pick a Flex that fits it.
+test("A Gap clicked with nothing armed opens a picker listing fitting Flex first and refusing the rest", async () => {
+  const { browser, baseUrl } = env;
+  const page = await browser.newPage();
+  const pageErrors = [];
+  page.on("pageerror", error => pageErrors.push(error.message));
+  const current = {
+    ...sessionView(),
+    bounds: { wake: "07:00", sleep: "23:00", sleep_is_next_day: false },
+    anchors: [
+      { id: "anchor-1", name: "Morning Meeting", start: "08:00", duration_minutes: 60, checklist: null }
+    ],
+    flexes: [
+      { id: "flex-long", name: "Long Haul", duration_minutes: 900, start: null },
+      { id: "flex-fits", name: "Deep Work", duration_minutes: 60, start: null }
+    ]
+  };
+  await page.route("**/api/**", route => route.fulfill({ json: current }));
+
+  await page.goto(baseUrl);
+  await page.getByText("Morning Meeting", { exact: true }).waitFor();
+
+  // The 07:00 Gap is exactly one hour: Deep Work fits it, Long Haul cannot.
+  await page.locator('[data-kind="gap"][data-start="07:00"]').click();
+  await page.locator("#sheet .gap-place-list").waitFor();
+  assert.equal(await page.locator("#sheet .hint").textContent(),
+    "Gap 07:00–08:00 · 1h. Choose a Flex to place at its start or its end.");
+
+  assert.deepEqual(
+    await page.locator("#sheet .gap-place-row").evaluateAll(rows => rows.map(row => row.dataset.flexId)),
+    ["flex-fits", "flex-long"]
+  );
+
+  const refused = page.locator('#sheet .gap-place-row[data-flex-id="flex-long"]');
+  assert.equal(await refused.locator(".gap-place-reason").textContent(),
+    "Does not fit: 15h needed, this Gap is 1h.");
+  assert.equal(await refused.locator("button").first().isDisabled(), true);
+  assert.equal(await refused.locator("button").last().isDisabled(), true);
+
+  // "Add an Anchor here" opens the Add Anchor form on the Gap's start.
+  await page.locator("#sheet [data-add-anchor-here]").click();
+  await page.locator("#add-anchor").waitFor();
+  assert.equal(await page.locator("#add-anchor [name=start]").inputValue(), "07:00");
 
   assert.deepEqual(pageErrors, []);
   await page.close();
