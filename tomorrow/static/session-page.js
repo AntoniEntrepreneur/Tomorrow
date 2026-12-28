@@ -1,7 +1,7 @@
 
 import { request, state } from "./session-state.js";
 import { fetchActivitySuggestion } from "./session-state.js";
-import { clockLabel, endClock, fmtDur, isNextDay, toClock, toMin, toWakeMin } from "./clock.js";
+import { clockLabel, endClock, fmtDur, toClock, toMin, toWakeMin } from "./clock.js";
 import { buildRailRows, computeRowHeights, computeHourTicks } from "./rail.js";
 
 const TIMING_FIELDS = ["start", "duration_minutes", "end"];
@@ -418,11 +418,36 @@ function restoreAutofilled(form, fieldNames) {
       if (el) el.hidden = false;
     }
 
-    // Renders one occupied item's block. `posStyle`, when given, places it
-    // absolutely within a cluster row at its own time-proportional top and
-    // height, in its own column alongside the items it overlaps (issue
-    // #185, story 4); otherwise it takes the full row like a lone item.
-    function renderBlock(item, wakeClock, blocked, heightPxValue, posStyle) {
+    // Inline style for a block: a lone item takes its whole row, an item
+    // sharing a row is placed absolutely in its own column at its own
+    // time-proportional top and height (issue #185, story 4).
+    function blockStyle(heightPx, posStyle) {
+      if (!posStyle) return "min-height:" + heightPx + "px";
+      return "position:absolute;top:" + posStyle.top + "px;left:" + posStyle.leftPct +
+        "%;width:calc(" + posStyle.widthPct + "% - 0.3rem);height:" + heightPx + "px";
+    }
+
+    // Lays out one cluster row's items, drawing each with `renderItem(item,
+    // heightPx, posStyle)`: a lone item fills the row, items that overlap
+    // share it side by side, each sized and placed by its own time.
+    function renderClusterRow(row, heightPx, renderItem) {
+      if (row.items.length <= 1) return renderItem(row.items[0], heightPx, null);
+      const widthPct = 100 / row.items.length;
+      return '<div class="cluster-row" style="min-height:' + heightPx + 'px">' +
+        row.items.map((item, columnIndex) => renderItem(
+          item,
+          heightPx * item.durationMin / row.durationMin,
+          {
+            top: heightPx * (item.startMin - row.startMin) / row.durationMin,
+            leftPct: columnIndex * widthPct,
+            widthPct: widthPct
+          }
+        )).join("") +
+        "</div>";
+    }
+
+    // Renders one occupied item's block, conflict marks and all.
+    function renderBlock(item, wakeClock, blocked, heightPx, posStyle) {
       const startLabel = clockLabel(item.start, wakeClock);
       const endLabel = item.end ? clockLabel(item.end, wakeClock) : item.end;
       const checklistLabel = checklistName(item.checklist);
@@ -437,10 +462,7 @@ function restoreAutofilled(form, fieldNames) {
           esc(conflicts.map(entry => CONFLICT_LABELS[entry.kind] || "Conflict").join(", ")) +
           "</div>"
         : "";
-      const style = posStyle
-        ? "position:absolute;top:" + posStyle.top + "px;left:" + posStyle.leftPct +
-          "%;width:calc(" + posStyle.widthPct + "% - 0.3rem);height:" + heightPxValue + "px"
-        : "min-height:" + heightPxValue + "px";
+      const style = blockStyle(heightPx, posStyle);
       return '<button type="button" class="block ' + item.kind + conflictClass + beyondClass +
         '" data-kind="' + item.kind + '" data-id="' + esc(item.id) +
         '" data-blocker-item="' + esc(item.id) + '" style="' + style + '">' +
@@ -478,17 +500,8 @@ function restoreAutofilled(form, fieldNames) {
             '<span class="cta">' + cta + "</span></button>";
         }
         if (row.kind === "cluster") {
-          if (row.items.length <= 1) {
-            return renderBlock(row.items[0], wakeClock, blocked, h, null);
-          }
-          const widthPct = 100 / row.items.length;
-          return '<div class="cluster-row" style="min-height:' + h + 'px">' +
-            row.items.map((item, columnIndex) => {
-              const itemHeight = h * item.durationMin / row.durationMin;
-              const itemTop = h * (item.startMin - row.startMin) / row.durationMin;
-              return renderBlock(item, wakeClock, blocked, itemHeight, { top: itemTop, leftPct: columnIndex * widthPct, widthPct });
-            }).join("") +
-            "</div>";
+          return renderClusterRow(row, h, (item, itemHeight, posStyle) =>
+            renderBlock(item, wakeClock, blocked, itemHeight, posStyle));
         }
         // A beyond-day-bounds Anchor, drawn past the rail's end.
         return renderBlock(row, wakeClock, blocked, h, null);
@@ -1212,15 +1225,13 @@ function restoreAutofilled(form, fieldNames) {
       return buildRailRows(occupied, state.templateDraft.bounds);
     }
 
-    function renderTemplateBlock(item, wakeClock, heightPxValue, posStyle) {
+    // Renders one draft Day Template Anchor's block.
+    function renderTemplateBlock(item, wakeClock, heightPx, posStyle) {
       const startLabel = clockLabel(item.start, wakeClock);
       const endLabel = item.end ? clockLabel(item.end, wakeClock) : item.end;
       const checklistLabel = checklistName(item.checklist);
       const dailyTag = item.daily ? '<span class="daily-tag">🔁 daily</span>' : "";
-      const style = posStyle
-        ? "position:absolute;top:" + posStyle.top + "px;left:" + posStyle.leftPct +
-          "%;width:calc(" + posStyle.widthPct + "% - 0.3rem);height:" + heightPxValue + "px"
-        : "min-height:" + heightPxValue + "px";
+      const style = blockStyle(heightPx, posStyle);
       return '<button type="button" class="block anchor' + (item.overlap ? " conflict" : "") +
         '" data-template-entry="' +
         (item.activity ? "activity" : "anchor") + '" data-template-source-kind="anchor" data-template-index="' +
@@ -1251,17 +1262,8 @@ function restoreAutofilled(form, fieldNames) {
             "<span>Gap · " + esc(fmtDur(row.durationMin)) + "</span>" +
             '<span class="cta">' + cta + "</span></button>";
         }
-        if (row.items.length <= 1) {
-          return renderTemplateBlock(row.items[0], wakeClock, h, null);
-        }
-        const widthPct = 100 / row.items.length;
-        return '<div class="cluster-row" style="min-height:' + h + 'px">' +
-          row.items.map((item, columnIndex) => {
-            const itemHeight = h * item.durationMin / row.durationMin;
-            const itemTop = h * (item.startMin - row.startMin) / row.durationMin;
-            return renderTemplateBlock(item, wakeClock, itemHeight, { top: itemTop, leftPct: columnIndex * widthPct, widthPct });
-          }).join("") +
-          "</div>";
+        return renderClusterRow(row, h, (item, itemHeight, posStyle) =>
+          renderTemplateBlock(item, wakeClock, itemHeight, posStyle));
       }).join("");
       rail.innerHTML = rowsHtml + renderHourTicks(rows, heights, state.templateDraft.bounds);
 

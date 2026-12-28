@@ -3,7 +3,8 @@
 // the same functions serve the Session rail and the Day Template rail.
 //
 // Ports the row-building and height-fitting rules decided by the #175
-// prototype (prototype/session-desktop/model.js, variant C): overlapping
+// prototype (prototype/session-desktop/model.js on the
+// prototype/175-session-desktop branch, variant C): overlapping
 // items share one row, each in its own column in start order; available
 // height is shared by time but a row never drops below its floor, found by
 // an iterative fixed point (a row whose floor would be missed at the
@@ -65,19 +66,19 @@ export function buildRailRows(occupiedItems, bounds) {
     }
   }
 
+  const gapRow = (startMin, endMin) => ({
+    kind: "gap",
+    startMin: startMin,
+    endMin: endMin,
+    durationMin: endMin - startMin,
+    start: toClock(toMin(wakeClock) + startMin),
+    end: toClock(toMin(wakeClock) + endMin)
+  });
+
   const rows = [];
   let cursor = 0;
   for (const cluster of clusters) {
-    if (cluster.startMin > cursor) {
-      rows.push({
-        kind: "gap",
-        startMin: cursor,
-        endMin: cluster.startMin,
-        durationMin: cluster.startMin - cursor,
-        start: toClock(toMin(wakeClock) + cursor),
-        end: cluster.items[0].start
-      });
-    }
+    if (cluster.startMin > cursor) rows.push(gapRow(cursor, cluster.startMin));
     rows.push({
       kind: "cluster",
       startMin: cluster.startMin,
@@ -87,16 +88,7 @@ export function buildRailRows(occupiedItems, bounds) {
     });
     cursor = Math.max(cursor, cluster.endMin);
   }
-  if (sleepMin > cursor) {
-    rows.push({
-      kind: "gap",
-      startMin: cursor,
-      endMin: sleepMin,
-      durationMin: sleepMin - cursor,
-      start: toClock(toMin(wakeClock) + cursor),
-      end: bounds.sleep
-    });
-  }
+  if (sleepMin > cursor) rows.push(gapRow(cursor, sleepMin));
   for (const item of beyond) {
     rows.push(Object.assign({ beyond: true }, item));
   }
