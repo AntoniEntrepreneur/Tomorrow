@@ -69,14 +69,19 @@ async function stopRealServer(server) {
 }
 
 // Adds an Anchor through the page's own add form, the way an owner would,
-// and waits for it to appear on the rail.
+// and waits for one more block of that name to appear on the rail. Counting
+// first is what makes the wait real: a test that adds the same name twice
+// already has a matching block, so waiting for the name alone would return
+// before the new Anchor had reached the rail.
 async function addAnchor(page, { name, start, duration }) {
+  const blocks = page.getByText(name, { exact: true });
+  const before = await blocks.count();
   await page.locator("#stamp-anchor").click();
   await page.locator("#add-anchor [name=name]").fill(name);
   await page.locator("#add-anchor [name=start]").fill(start);
   await page.locator("#add-anchor [name=duration_minutes]").fill(String(duration));
   await page.locator("#add-anchor button[type=submit]").click();
-  await page.locator(`text=${name}`).waitFor();
+  await blocks.nth(before).waitFor();
 }
 
 function setupRealServerBrowserTest(options) {

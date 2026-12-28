@@ -207,6 +207,19 @@
       border-radius: 12px;
     }
     .template-offer[hidden] { display: none; }
+    .armed-bar {
+      display: flex; align-items: center; justify-content: space-between; gap: 0.6rem;
+      padding: 0.5rem 0.75rem; margin-bottom: 0.5rem; border: 1px solid var(--wick);
+      border-radius: 10px; background: rgba(224,168,74,0.12); font-size: 0.85rem;
+    }
+    .armed-bar[hidden] { display: none; }
+    .armed-bar span { font-weight: 600; }
+    .armed-bar button {
+      font: inherit; font-size: 0.78rem; font-weight: 600; letter-spacing: 0.02em;
+      padding: 0.35rem 0.7rem; border-radius: 8px; border: 1px solid var(--rail, #2e3444);
+      background: transparent; color: var(--ink); cursor: pointer;
+    }
+    .armed-bar button:hover { border-color: var(--wick); color: var(--wick); }
     .template-offer p { flex: 1 1 10rem; font-size: 0.88rem; font-weight: 500; }
     .template-offer .actions { display: flex; gap: 0.4rem; }
     .template-offer button {
@@ -379,6 +392,7 @@
       cursor: pointer;
     }
     .gap.armed { outline: 2px solid var(--wick); }
+    .gap.disabled { opacity: 0.4; cursor: not-allowed; pointer-events: none; }
     .gap.hover-start {
       background: linear-gradient(to bottom, rgba(224,168,74,0.22) 0%, rgba(224,168,74,0.22) 50%, rgba(224,168,74,0.06) 50%, rgba(224,168,74,0.06) 100%);
     }
@@ -485,7 +499,10 @@
     .gap-place-list { display: flex; flex-direction: column; gap: 0.5rem; margin: 0.4rem 0 0.8rem; }
     .gap-place-row { display: flex; flex-direction: column; gap: 0.25rem; padding: 0.45rem 0; border-bottom: 1px solid rgba(224,168,74,0.18); }
     .gap-place-row:last-child { border-bottom: none; }
+    .gap-place-row.disabled { opacity: 0.5; }
+    .gap-place-row .actions { margin-top: 0.3rem; }
     .gap-place-label { font-size: 0.85rem; }
+    .gap-place-reason { font-size: 0.72rem; color: var(--muted); }
     .sheet .hint { font-size: 0.8rem; color: var(--muted); margin-bottom: 0.6rem; }
     .sheet .danger { background: var(--danger); color: #fff; margin-left: auto; }
     .sheet .timing-field.is-authoritative input { border-color: var(--wick); box-shadow: 0 0 0 1px rgba(224,168,74,0.35); }
@@ -867,6 +884,11 @@
           <button type="button" class="primary" id="template-yes">Yes</button>
           <button type="button" class="ghost" id="template-no">No</button>
         </div>
+      </div>
+
+      <div class="armed-bar" id="armed-bar" hidden role="status">
+        <span id="armed-bar-label"></span>
+        <button type="button" class="ghost" id="armed-bar-cancel">Cancel</button>
       </div>
 
       <button type="button" class="rail-cap" id="wake-cap">↑ wake</button>

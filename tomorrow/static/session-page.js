@@ -684,22 +684,77 @@ function openUnsavedForm(key) {
       ).join("");
     }
 
+    // Name and duration of the armed Flex in Session mode, or null when
+    // nothing is armed.
+    function armedFlexInfo() {
+      if (!state.armedFlexId || !state.current) return null;
+      const item = findFlex(state.armedFlexId);
+      if (!item) return null;
+      const duration = Number(item.duration_minutes != null ? item.duration_minutes : item.duration) || 0;
+      return { name: item.name, duration: duration };
+    }
+
+    // The armed Flex of whichever mode is showing, or null.
+    function currentArmedFlexInfo() {
+      return state.templateMode ? templateArmedFlexInfo() : armedFlexInfo();
+    }
+
+    // Names the armed Flex above the rail, so that arming is visible
+    // (issue #190, story 50).
+    function renderArmedBar() {
+      const info = currentArmedFlexInfo();
+      document.getElementById("armed-bar-label").textContent = info ? "Placing " + info.name : "";
+      document.getElementById("armed-bar").hidden = !info;
+    }
+
+    // One Gap row of the rail. With a Flex armed, a Gap it fits is
+    // highlighted and one too short for it is disabled with the reason
+    // (issue #190, stories 10 and 50). `kindAttrs` marks the Gap as the
+    // Session rail's or the Day Template rail's; the click and keydown
+    // handlers select on it.
+    function renderGapRow(row, heightPx, armedInfo, kindAttrs) {
+      let className = "gap";
+      let cta = "Place Flex";
+      let disabledAttrs = "";
+      if (armedInfo && armedInfo.duration > row.durationMin) {
+        className += " disabled";
+        cta = "Too short";
+        disabledAttrs = ' disabled aria-disabled="true" title="' + esc(
+          armedInfo.name + " (" + fmtDur(armedInfo.duration) +
+          ") does not fit in this gap (" + fmtDur(row.durationMin) + ")"
+        ) + '"';
+      } else if (armedInfo) {
+        className += " armed";
+        cta = "Place here";
+      }
+      return '<button type="button" class="' + className + '" ' + kindAttrs + ' data-start="' +
+        esc(row.start) + '" data-end="' + esc(row.end) + '" data-duration="' + row.durationMin +
+        '" style="min-height:' + heightPx + 'px"' + disabledAttrs + '>' +
+        "<span>Gap · " + esc(fmtDur(row.durationMin)) + "</span>" +
+        '<span class="cta">' + cta + "</span></button>";
+    }
+
+    document.getElementById("armed-bar-cancel").addEventListener("click", () => {
+      if (state.templateMode) {
+        state.templateArmedFlex = null;
+        if (state.templateDraft) renderTemplateEntries();
+      } else {
+        state.armedFlexId = null;
+        if (state.current) render(state.current);
+      }
+    });
+
     function renderRail(session) {
       clearGapHover();
       const blocked = isBlocked(session);
       const wakeClock = session.bounds.wake;
       const rows = railRows(session);
       const heights = computeRowHeights(rows, railAvailableHeightPx());
+      const armedInfo = armedFlexInfo();
       const rowsHtml = rows.map((row, index) => {
         const h = heights[index];
         if (row.kind === "gap") {
-          const armed = state.armedFlexId ? " armed" : "";
-          const cta = state.armedFlexId ? "Place here" : "Place Flex";
-          return '<button type="button" class="gap' + armed + '" data-kind="gap" data-start="' +
-            esc(row.start) + '" data-end="' + esc(row.end) + '" data-duration="' + row.durationMin + '" style="min-height:' +
-            h + 'px">' +
-            "<span>Gap · " + esc(fmtDur(row.durationMin)) + "</span>" +
-            '<span class="cta">' + cta + "</span></button>";
+          return renderGapRow(row, h, armedInfo, 'data-kind="gap"');
         }
         if (row.kind === "cluster") {
           return renderClusterRow(row, h, (item, itemHeight, posStyle) =>
@@ -857,6 +912,7 @@ function openUnsavedForm(key) {
       document.getElementById("sleep-cap").textContent =
         clockLabel(session.bounds.sleep, session.bounds.wake) + " sleep ↓";
       renderTemplateOffer(session);
+      renderArmedBar();
       renderRail(session);
       renderDrafts(session);
       renderTray(session);
@@ -1349,52 +1405,77 @@ function openUnsavedForm(key) {
       sheetEditActivity(item, "todo");
     }
 
-    function sheetPlace(item) {
-      const opts = gapRows().map(gap =>
-        '<button type="button" data-place-at="' + esc(item.id) + '" data-start="' + esc(gap.start) + '">' +
-        esc(gap.start) + "–" + esc(gap.end) + " · " + esc(fmtDur(gap.durationMin)) + "</button>"
-      ).join("");
+    // A Gap with nothing armed opens this picker (issue #190): the Gap's
+    // range and duration, fitting Flex first with Start/End actions, and
+    // non-fitting Flex disabled with the reason.
+    function sheetGapPlace(gapStart, gapEnd, preferredOrientation = "start") {
+      const wakeClock = state.current.bounds.wake;
+      const gapDuration = toWakeMin(gapEnd, wakeClock) - toWakeMin(gapStart, wakeClock);
+      const candidates = (state.current.flexes || [])
+        .filter(item => !item.start)
+        .map(item => ({
+          item: item,
+          duration: Number(item.duration_minutes != null ? item.duration_minutes : item.duration)
+        }));
+      const fitting = candidates.filter(candidate => candidate.duration <= gapDuration);
+      const tooLong = candidates.filter(candidate => !(candidate.duration <= gapDuration));
+      const rows = fitting
+        .map((candidate, index) => gapPickerRow(candidate, {
+          gapStart: gapStart,
+          gapEnd: gapEnd,
+          preferredOrientation: preferredOrientation,
+          autofocus: index === 0
+        }))
+        .concat(tooLong.map(candidate => gapPickerRefusedRow(candidate, gapDuration)));
       openSheet(
-        "<h2>Place Flex · " + esc(item.name) + " (" + esc(fmtDur(item.duration_minutes)) + ")</h2>" +
-        '<p class="hint">Snap to a Gap start, or type a clock time.</p>' +
-        '<div class="choice-row">' + (opts || "<span>No Gaps.</span>") + "</div>" +
-        '<form id="place-flex" data-id="' + esc(item.id) + '">' +
-        '<label>Start <input name="start" type="time" required></label>' +
-        '<div class="actions"><button class="primary" type="submit">Place</button>' +
-        '<button type="button" class="ghost" data-close>Cancel</button></div></form>',
+        "<h2>Place into this Gap</h2>" +
+        '<p class="hint">Gap ' + esc(gapStart) + "–" + esc(gapEnd) + " · " + esc(fmtDur(gapDuration)) +
+        ". Choose a Flex to place at its start or its end.</p>" +
+        '<div class="gap-place-list">' + (rows.join("") || "<span>No unplaced Flex.</span>") + "</div>" +
+        '<div class="actions">' +
+        '<button type="button" class="ghost" data-add-anchor-here="' + esc(gapStart) + '">Add an Anchor here</button>' +
+        '<button type="button" class="ghost" data-close>Cancel</button></div>',
         "edit",
         true
       );
     }
 
-    function sheetGapPlace(gapStart, gapEnd, preferredOrientation = "start") {
-      const unplaced = (state.current.flexes || []).filter(item => !item.start);
-      const isStartPref = preferredOrientation === "start";
-      const isEndPref = preferredOrientation === "end";
-      const opts = unplaced.map((item, index) => {
-        const duration = Number(item.duration_minutes != null ? item.duration_minutes : item.duration);
-        const endStart = toClock(toMin(gapEnd) - duration);
-        const startClass = isStartPref ? "primary" : "ghost";
-        const endClass = isEndPref ? "primary" : "ghost";
-        const startAutofocus = (index === 0 && isStartPref) ? ' autofocus data-prioritized="true"' : (isStartPref ? ' data-prioritized="true"' : "");
-        const endAutofocus = (index === 0 && isEndPref) ? ' autofocus data-prioritized="true"' : (isEndPref ? ' data-prioritized="true"' : "");
-        return (
-          '<div class="gap-place-row" data-flex-id="' + esc(item.id) + '">' +
-          '<div class="gap-place-label"><strong>' + esc(item.name) + '</strong> · ' + esc(fmtDur(duration)) + '</div>' +
-          '<div class="actions" style="margin-top: 0.3rem;">' +
-          '<button type="button" class="' + startClass + '" data-place-at="' + esc(item.id) + '" data-start="' + esc(gapStart) + '" data-placement="start"' + startAutofocus + '>At start</button>' +
-          '<button type="button" class="' + endClass + '" data-place-at="' + esc(item.id) + '" data-start="' + esc(endStart) + '" data-placement="end"' + endAutofocus + '>At end</button>' +
-          '</div></div>'
-        );
-      }).join("");
-      openSheet(
-        "<h2>Place into this Gap</h2>" +
-        '<p class="hint">Gap ' + esc(gapStart) + "–" + esc(gapEnd) + ". Stamp Flex to add to the tray; clicking a Gap Places it.</p>" +
-        '<div class="gap-place-list">' + (opts || "<span>No unplaced Flex.</span>") + "</div>" +
-        '<div class="actions"><button type="button" class="ghost" data-close>Cancel</button></div>',
-        "edit",
-        true
-      );
+    // Name and duration of one Flex in the Gap picker.
+    function gapPickerLabel(item, duration) {
+      return '<div class="gap-place-label"><strong>' + esc(item.name) + "</strong> · " +
+        esc(fmtDur(duration)) + "</div>";
+    }
+
+    // A Flex that fits: the half of the Gap the owner aimed at is the primary
+    // action, and on the first row it also takes focus.
+    function gapPickerRow({ item, duration }, { gapStart, gapEnd, preferredOrientation, autofocus }) {
+      const endStart = toClock(toMin(gapEnd) - duration);
+      const action = (placement, start, label) => {
+        const isPreferred = placement === preferredOrientation;
+        let attrs = isPreferred ? ' class="primary" data-prioritized="true"' : ' class="ghost"';
+        if (isPreferred && autofocus) attrs += " autofocus";
+        return '<button type="button"' + attrs + ' data-place-at="' + esc(item.id) +
+          '" data-start="' + esc(start) + '" data-placement="' + placement + '">' + label + "</button>";
+      };
+      return '<div class="gap-place-row" data-flex-id="' + esc(item.id) + '">' +
+        gapPickerLabel(item, duration) +
+        '<div class="actions">' +
+        action("start", gapStart, "At start") +
+        action("end", endStart, "At end") +
+        "</div></div>";
+    }
+
+    // A Flex too long for the Gap: disabled, with the reason in words
+    // (issue #190, story 10).
+    function gapPickerRefusedRow({ item, duration }, gapDuration) {
+      return '<div class="gap-place-row disabled" data-flex-id="' + esc(item.id) + '">' +
+        gapPickerLabel(item, duration) +
+        '<div class="gap-place-reason">Does not fit: ' + esc(fmtDur(duration)) +
+        " needed, this Gap is " + esc(fmtDur(gapDuration)) + ".</div>" +
+        '<div class="actions">' +
+        '<button type="button" class="ghost" disabled aria-disabled="true">At start</button>' +
+        '<button type="button" class="ghost" disabled aria-disabled="true">At end</button>' +
+        "</div></div>";
     }
 
     function saveToLibraryButton(item, kind) {
@@ -1407,10 +1488,10 @@ function openUnsavedForm(key) {
       sheetEditActivity(item, "flex");
     }
 
-    function sheetAddAnchor() {
+    function sheetAddAnchor(start = "") {
       openSheet(
         "<h2>Add Anchor</h2><form id=\"add-anchor\">" +
-        formFields("", "", 60) +
+        formFields("", start, 60) +
         checklistField("") +
         '<div class="actions"><button class="primary" type="submit">Add Anchor</button>' +
         '<button type="button" class="ghost" data-close>Cancel</button></div></form>',
@@ -1588,6 +1669,36 @@ function openUnsavedForm(key) {
         " · " + esc(fmtDur(item.durationMin)) + "</div></button>";
     }
 
+    // Display name of an unplaced Day Template entry.
+    function templateEntryName(entry, index, source) {
+      if (source === "daily") return entry.name;
+      return entry.name || (entry.activity ? "Activity: " + entry.activity : "Flex " + (index + 1));
+    }
+
+    // Duration in minutes of an unplaced Day Template entry. A template Flex
+    // carries `duration`; a Daily Activity comes from the Library with
+    // `duration_minutes`.
+    function templateEntryDuration(entry, source) {
+      if (source === "daily") return Number(entry.duration_minutes || entry.duration) || 0;
+      return Number(entry.duration || entry.duration_minutes) || 0;
+    }
+
+    // Name and duration of the armed Flex or Daily Activity in Day Template
+    // mode, or null when nothing is armed.
+    function templateArmedFlexInfo() {
+      const armed = state.templateArmedFlex;
+      if (!armed || !state.templateDraft) return null;
+      const entries = armed.source === "flex"
+        ? (state.templateDraft.flexes || [])
+        : (state.templateDraft.dailyActivities || []);
+      const entry = entries[armed.index];
+      if (!entry) return null;
+      return {
+        name: templateEntryName(entry, armed.index, armed.source),
+        duration: templateEntryDuration(entry, armed.source)
+      };
+    }
+
     function renderTemplateEntries() {
       clearGapHover();
       renderBounds(state.templateDraft.bounds);
@@ -1595,23 +1706,19 @@ function openUnsavedForm(key) {
       const rail = document.getElementById("rail");
       const rows = templateRailRows();
       const heights = computeRowHeights(rows, railAvailableHeightPx());
+      const armedInfo = templateArmedFlexInfo();
 
       const rowsHtml = rows.map((row, index) => {
         const h = heights[index];
         if (row.kind === "gap") {
-          const armed = state.templateArmedFlex ? " armed" : "";
-          const cta = state.templateArmedFlex ? "Place here" : "Place Flex";
-          return '<button type="button" class="gap' + armed + '" data-template-gap="true" data-start="' +
-            esc(row.start) + '" data-end="' + esc(row.end) + '" data-duration="' + row.durationMin + '" style="min-height:' +
-            h + 'px">' +
-            "<span>Gap · " + esc(fmtDur(row.durationMin)) + "</span>" +
-            '<span class="cta">' + cta + "</span></button>";
+          return renderGapRow(row, h, armedInfo, 'data-template-gap="true"');
         }
         return renderClusterRow(row, h, (item, itemHeight, posStyle) =>
           renderTemplateBlock(item, wakeClock, itemHeight, posStyle));
       }).join("");
       rail.innerHTML = rowsHtml + renderHourTicks(rows, heights, state.templateDraft.bounds);
 
+      renderArmedBar();
       renderTemplateTray();
     }
 
@@ -1631,10 +1738,9 @@ function openUnsavedForm(key) {
         const isArmed = state.templateArmedFlex && state.templateArmedFlex.source === "flex" && state.templateArmedFlex.index === index;
         const armedClass = isArmed ? " armed" : "";
         const dailyTag = entry.daily ? '<span class="daily-tag">🔁 daily</span>' : "";
-        const dur = entry.duration || entry.duration_minutes || 0;
         return '<div class="flex-chip' + armedClass + '" data-template-chip="true" data-source="flex" data-index="' + index + '">' +
-          '<span class="name">' + esc(entry.name || (entry.activity ? ("Activity: " + entry.activity) : ("Flex " + (index + 1)))) + dailyTag + '</span>' +
-          '<span class="meta">' + esc(fmtDur(dur)) + ' · unplaced</span>' +
+          '<span class="name">' + esc(templateEntryName(entry, index, "flex")) + dailyTag + '</span>' +
+          '<span class="meta">' + esc(fmtDur(templateEntryDuration(entry, "flex"))) + ' · unplaced</span>' +
           '<div class="ops">' +
           '<button type="button" data-template-action="edit" data-source="flex" data-index="' + index + '">Edit</button>' +
           '<button type="button" data-template-action="place" data-source="flex" data-index="' + index + '">Place</button>' +
@@ -1646,10 +1752,9 @@ function openUnsavedForm(key) {
       const dailyChips = daily.map((entry, index) => {
         const isArmed = state.templateArmedFlex && state.templateArmedFlex.source === "daily" && state.templateArmedFlex.index === index;
         const armedClass = isArmed ? " armed" : "";
-        const dur = entry.duration_minutes || entry.duration || 0;
         return '<div class="flex-chip' + armedClass + '" data-template-chip="true" data-source="daily" data-index="' + index + '">' +
-          '<span class="name">' + esc(entry.name) + '<span class="daily-tag">🔁 daily</span></span>' +
-          '<span class="meta">' + esc(fmtDur(dur)) + ' · unplaced</span>' +
+          '<span class="name">' + esc(templateEntryName(entry, index, "daily")) + '<span class="daily-tag">🔁 daily</span></span>' +
+          '<span class="meta">' + esc(fmtDur(templateEntryDuration(entry, "daily"))) + ' · unplaced</span>' +
           '<div class="ops">' +
           '<button type="button" data-template-action="place" data-source="daily" data-index="' + index + '">Place</button>' +
           '<button type="button" data-template-action="change-duration" data-source="daily" data-index="' + index + '">Change Duration</button>' +
@@ -1773,6 +1878,10 @@ function openUnsavedForm(key) {
       const offeredStart = data && data.next_free_start;
       const fixLabel = offeredStart ? "Place at " + offeredStart : null;
       const fix = offeredStart ? placeAtOfferedStart : null;
+      // A toast raised while a <dialog> is open as a native modal (the Gap
+      // picker, issue #190) is inert -- the dialog's top layer blocks it
+      // from ever being clicked -- so this always has to land inside the
+      // sheet while one is open, in or out of a <form>.
       if (state.sheetOpen) {
         showSheetError(message, fixLabel, fix);
       } else {
@@ -1782,17 +1891,18 @@ function openUnsavedForm(key) {
 
     function showSheetError(message, actionLabel, onAction) {
       const sheet = document.getElementById("sheet");
-      const form = sheet.querySelector("form");
-      if (!form) return;
-      let el = form.querySelector(".field-error");
+      // The Gap picker (issue #190) has no <form>, just buttons; the error
+      // then anchors to the sheet itself instead of a form.
+      const container = sheet.querySelector("form") || sheet;
+      let el = container.querySelector(".field-error");
       if (!el) {
         el = document.createElement("p");
         el.className = "field-error";
-        form.insertBefore(el, form.firstChild);
+        container.insertBefore(el, container.firstChild);
       }
       el.textContent = message;
       el.hidden = false;
-      const staleAction = form.querySelector(".field-error-fix");
+      const staleAction = container.querySelector(".field-error-fix");
       if (staleAction) staleAction.remove();
       if (actionLabel && onAction) {
         const actionButton = document.createElement("button");
@@ -2006,6 +2116,21 @@ function openUnsavedForm(key) {
       }
     });
 
+    // The start an item of `duration` takes when placed at a Gap's start, or
+    // flush against its end.
+    function gapPlacementStart(gap, duration, atEnd) {
+      if (!atEnd) return gap.dataset.start;
+      return toClock(toMin(gap.dataset.end) - duration);
+    }
+
+    // Places the armed Flex at a Gap's start or end. Non-fitting Gaps are
+    // `disabled` in the DOM (issue #190), so this assumes it already fits.
+    function placeArmedFlexInGap(gap, atEnd) {
+      const info = armedFlexInfo();
+      if (!info) return;
+      placeFlexAt(state.armedFlexId, gapPlacementStart(gap, info.duration, atEnd));
+    }
+
     document.getElementById("rail").addEventListener("click", event => {
       if (!state.current) return;
       const gap = event.target.closest("[data-kind='gap']");
@@ -2013,24 +2138,7 @@ function openUnsavedForm(key) {
         const rect = gap.getBoundingClientRect();
         const isBottom = rect.height > 0 && (event.clientY - rect.top) >= (rect.height / 2);
         if (state.armedFlexId) {
-          const armedFlex = (state.current.flexes || []).find(item => item.id === state.armedFlexId);
-          const duration = Number(armedFlex ? (armedFlex.duration_minutes != null ? armedFlex.duration_minutes : armedFlex.duration) : 0);
-          const wakeClock = state.current.bounds.wake;
-          const gapDuration = gap.dataset.duration != null
-            ? Number(gap.dataset.duration)
-            : (toWakeMin(gap.dataset.end, wakeClock) - toWakeMin(gap.dataset.start, wakeClock));
-          if (duration > gapDuration) {
-            const flexName = armedFlex ? armedFlex.name : "Flex";
-            showToast(`${flexName} (${fmtDur(duration)}) does not fit in this gap (${fmtDur(gapDuration)})`);
-            return;
-          }
-          if (isBottom) {
-            const targetMin = toMin(gap.dataset.end) - duration;
-            const computedStart = toClock(targetMin);
-            placeFlexAt(state.armedFlexId, computedStart);
-          } else {
-            placeFlexAt(state.armedFlexId, gap.dataset.start);
-          }
+          placeArmedFlexInGap(gap, isBottom);
           return;
         }
         sheetGapPlace(gap.dataset.start, gap.dataset.end, isBottom ? "end" : "start");
@@ -2147,8 +2255,8 @@ function openUnsavedForm(key) {
       const placeId = event.target.dataset.place;
       if (placeId) {
         event.stopPropagation();
-        const item = findFlex(placeId);
-        if (item) sheetPlace(item);
+        state.armedFlexId = state.armedFlexId === placeId ? null : placeId;
+        if (state.current) render(state.current);
         return;
       }
       const editId = event.target.dataset.editFlex;
@@ -2198,6 +2306,11 @@ function openUnsavedForm(key) {
       }
       if (event.target.dataset.close !== undefined) {
         closeSheet();
+        return;
+      }
+      const addAnchorHereStart = event.target.dataset.addAnchorHere;
+      if (addAnchorHereStart !== undefined) {
+        sheetAddAnchor(addAnchorHereStart);
         return;
       }
       const resetField = event.target.dataset.resetField;
@@ -2314,41 +2427,21 @@ function openUnsavedForm(key) {
       }
     });
 
+    // Places the armed template Flex/Daily Activity at a Gap's start or end.
+    // Non-fitting Gaps are `disabled` in the DOM (issue #190).
+    function placeTemplateArmedFlexInGap(gap, atEnd) {
+      const info = templateArmedFlexInfo();
+      if (!info) return;
+      placeTemplateArmedFlex(gapPlacementStart(gap, info.duration, atEnd));
+    }
+
     document.getElementById("rail").addEventListener("click", event => {
       if (state.templateMode && state.templateDraft) {
         const gap = event.target.closest("[data-template-gap]");
         if (gap) {
-          if (state.templateArmedFlex) {
-            const { source, index } = state.templateArmedFlex;
-            let duration = 0;
-            let flexName = "Flex";
-            if (source === "flex") {
-              const entry = state.templateDraft.flexes[index];
-              duration = Number(entry ? (entry.duration != null ? entry.duration : entry.duration_minutes) : 0);
-              flexName = entry ? (entry.name || (entry.activity ? ("Activity: " + entry.activity) : ("Flex " + (index + 1)))) : "Flex";
-            } else if (source === "daily") {
-              const entry = state.templateDraft.dailyActivities[index];
-              duration = Number(entry ? (entry.duration_minutes != null ? entry.duration_minutes : entry.duration) : 60);
-              flexName = entry ? entry.name : "Activity";
-            }
-            const wakeClock = state.templateDraft.bounds.wake;
-            const gapDuration = gap.dataset.duration != null
-              ? Number(gap.dataset.duration)
-              : (toWakeMin(gap.dataset.end, wakeClock) - toWakeMin(gap.dataset.start, wakeClock));
-            if (duration > gapDuration) {
-              showToast(`${flexName} (${fmtDur(duration)}) does not fit in this gap (${fmtDur(gapDuration)})`);
-              return;
-            }
-            const rect = gap.getBoundingClientRect();
-            const isBottom = rect.height > 0 && (event.clientY - rect.top) >= (rect.height / 2);
-            if (isBottom) {
-              const targetMin = toMin(gap.dataset.end) - duration;
-              const computedStart = toClock(targetMin);
-              placeTemplateArmedFlex(computedStart);
-            } else {
-              placeTemplateArmedFlex(gap.dataset.start);
-            }
-          }
+          const rect = gap.getBoundingClientRect();
+          const isBottom = rect.height > 0 && (event.clientY - rect.top) >= (rect.height / 2);
+          placeTemplateArmedFlexInGap(gap, isBottom);
           return;
         }
       }
@@ -2363,6 +2456,24 @@ function openUnsavedForm(key) {
       const index = target.dataset.templateIndex;
       if (kind && index !== undefined && state.templateDraft) {
         templateEntryForm(kind, Number(index), target.dataset.templateSourceKind);
+      }
+    });
+
+    // On a focused Gap, Enter places at the start and Shift+Enter at the
+    // end (issue #190, story 51). A non-fitting Gap is `disabled` and so
+    // cannot hold focus, so this only ever fires for a Gap that fits.
+    document.getElementById("rail").addEventListener("keydown", event => {
+      if (event.key !== "Enter") return;
+      const sessionGap = event.target.closest("[data-kind='gap']");
+      if (sessionGap && state.armedFlexId) {
+        event.preventDefault();
+        placeArmedFlexInGap(sessionGap, event.shiftKey);
+        return;
+      }
+      const templateGap = event.target.closest("[data-template-gap]");
+      if (templateGap && state.templateArmedFlex) {
+        event.preventDefault();
+        placeTemplateArmedFlexInGap(templateGap, event.shiftKey);
       }
     });
 
@@ -2541,10 +2652,6 @@ function openUnsavedForm(key) {
           id: form.dataset.id,
           name: form.name.value
         });
-        return;
-      }
-      if (form.id === "place-flex") {
-        await placeFlexAt(form.dataset.id, clockValue(form.start));
         return;
       }
       if (form.id === "edit-activity" || form.id === "edit-anchor" || form.id === "edit-flex" || form.id === "edit-todo") {
