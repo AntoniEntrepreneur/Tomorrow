@@ -225,8 +225,35 @@
     .draft-chip .row { display: flex; align-items: center; gap: 0.35rem; width: 100%; }
     .draft-note { font-size: 0.68rem; opacity: 0.75; white-space: pre-line; margin-top: 0.1rem; }
 
-    .blockers { color: var(--danger); font-size: 0.8rem; margin-bottom: 0.85rem; }
+    .blockers {
+      color: var(--danger);
+      font-size: 0.8rem;
+      margin-bottom: 0.85rem;
+      border: 1px solid var(--danger);
+      border-radius: 10px;
+      padding: 0.6rem 0.75rem;
+      background: rgba(224, 122, 106, 0.08);
+    }
     .blockers[hidden] { display: none; }
+    .blockers-title { font-size: 0.82rem; font-weight: 600; margin-bottom: 0.4rem; }
+    .blockers-list { list-style: none; display: flex; flex-direction: column; gap: 0.3rem; }
+    .blocker-entry {
+      display: block;
+      width: 100%;
+      text-align: left;
+      background: transparent;
+      border: none;
+      color: inherit;
+      font: inherit;
+      padding: 0.1rem 0;
+      cursor: pointer;
+    }
+    .blocker-entry.not-clickable { cursor: default; }
+    .blocker-entry:hover, .blocker-entry:focus-visible { text-decoration: underline; }
+
+    .block.conflict.blocked { outline-color: var(--danger); }
+    .conflict-label.blocked { color: var(--danger); background: rgba(224, 122, 106, 0.15); }
+    .flex-chip.blocked, .draft-chip.blocked { box-shadow: inset 2px 0 0 0 var(--danger); }
 
     .rail-cap {
       font-family: "IBM Plex Mono", monospace;
@@ -651,7 +678,10 @@
 
     <div class="drafts empty" id="drafts"></div>
 
-    <div class="blockers" id="blockers" role="alert" hidden></div>
+    <div class="blockers" id="blockers" role="region" aria-labelledby="blockers-title" hidden>
+      <h2 class="blockers-title" id="blockers-title"></h2>
+      <ul class="blockers-list" id="blockers-list"></ul>
+    </div>
 
     <button type="button" class="rail-cap" id="wake-cap">↑ wake</button>
     <div class="rail-wrap" id="rail"></div>
