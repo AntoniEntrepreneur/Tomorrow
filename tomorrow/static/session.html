@@ -797,17 +797,21 @@
       }
       .layout > * { margin-bottom: 0; }
       .area-dateweather { grid-area: dateweather; }
-      .area-flexcol { grid-area: flexcol; min-height: 0; overflow-y: auto; }
-      .area-draftscol { grid-area: draftscol; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; }
-      .area-draftscol .drafts { flex: 1; min-height: 0; overflow-y: auto; }
-      .area-centre { grid-area: centre; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; }
+      /* overflow-anchor is off on every column that is fully re-rendered on
+         every change: scroll-anchoring would otherwise nudge scrollTop to
+         compensate for the replaced content, fighting the explicit scroll
+         restore in captureRerenderFocus/restoreRerenderFocus. */
+      .area-flexcol { grid-area: flexcol; min-height: 0; overflow-y: auto; overflow-anchor: none; }
+      .area-draftscol { grid-area: draftscol; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; overflow-anchor: none; }
+      .area-draftscol .drafts { flex: 1; min-height: 0; overflow-y: auto; overflow-anchor: none; }
+      .area-centre { grid-area: centre; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; overflow-anchor: none; }
       .area-centre .rail-wrap { flex: 1; }
       .area-submit { grid-area: submit; }
       /* The form host: the rail stays visible beside it, never covered. */
       .area-form { grid-area: form; min-height: 0; overflow-y: auto; max-height: 48vh; }
       .area-blockers { grid-area: blockers; min-height: 0; overflow-y: auto; }
-      .area-todos { grid-area: todos; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; }
-      .area-todos .tray-chips { flex: 1; min-height: 0; overflow-y: auto; }
+      .area-todos { grid-area: todos; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; overflow-anchor: none; }
+      .area-todos .tray-chips { flex: 1; min-height: 0; overflow-y: auto; overflow-anchor: none; }
     }
 
     @keyframes toastSlideIn {

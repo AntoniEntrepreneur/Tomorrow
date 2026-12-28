@@ -893,14 +893,21 @@ function openUnsavedForm(key) {
     }
 
     function restoreRerenderFocus(captured) {
-      for (const [sel, top] of captured.scroll) {
-        const el = document.querySelector(sel);
-        if (el) el.scrollTop = top;
-      }
+      const applyScroll = () => {
+        for (const [sel, top] of captured.scroll) {
+          const el = document.querySelector(sel);
+          if (el) el.scrollTop = top;
+        }
+      };
+      applyScroll();
       if (captured.descriptor) {
         const el = document.querySelector(captured.descriptor);
-        if (el) el.focus();
+        // preventScroll, because the point is to put focus back exactly
+        // where the scroll position above already left it, not to let the
+        // browser's default focus-follows-scroll pull the column again.
+        if (el) el.focus({ preventScroll: true });
       }
+      applyScroll();
     }
 
     function render(session) {
@@ -1142,6 +1149,11 @@ function openUnsavedForm(key) {
     }
 
     function closeSheet() {
+      // mutate() calls this after every request whether or not a sheet was
+      // ever open, so focus is only ever handed back when there was
+      // something open to close -- otherwise a plain Undo would steal focus
+      // away to "the nearest remaining item" for no reason.
+      const wasOpen = state.sheetOpen;
       captureUnsavedFromOpenForm();
       const dialog = document.getElementById("sheet-backdrop");
       const host = document.getElementById("form-host");
@@ -1152,6 +1164,7 @@ function openUnsavedForm(key) {
       state.sheetOpen = false;
       state.sheetKind = null;
       setChromeEnabled();
+      if (!wasOpen) return;
       const descriptor = sheetOpenerDescriptor;
       sheetOpenerDescriptor = null;
       const opener = descriptor && document.querySelector(descriptor);
