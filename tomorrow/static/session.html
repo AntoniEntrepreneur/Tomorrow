@@ -781,15 +781,15 @@
       <button type="button" class="rail-cap" id="sleep-cap">sleep ↓</button>
     </section>
 
-    <div class="area-submit">
-      <h2 class="sr-only" id="submit-heading">Finish</h2>
-      <div class="chrome">
-        <button type="button" id="undo" disabled>Undo</button>
-        <button type="button" id="redo" disabled>Redo</button>
-        <button type="button" id="reset">Reset</button>
-        <button type="button" class="primary" id="submit">Submit</button>
+    <!-- Document order is the one-column reading order: To-dos, blockers, then
+         history and Submit. The three-column layout places these by grid area. -->
+    <section class="area-todos" aria-labelledby="todos-heading">
+      <div class="col-head">
+        <h2 id="todos-heading">To-dos</h2>
+        <button type="button" class="add-button todo" id="stamp-todo">+ To-do</button>
       </div>
-    </div>
+      <div class="tray todos empty" id="todos-tray">No To-dos.</div>
+    </section>
 
     <div class="area-blockers">
       <div class="blockers" id="blockers" role="region" aria-labelledby="blockers-title" hidden>
@@ -798,12 +798,14 @@
       </div>
     </div>
 
-    <section class="area-todos" aria-labelledby="todos-heading">
-      <div class="col-head">
-        <h2 id="todos-heading">To-dos</h2>
-        <button type="button" class="add-button todo" id="stamp-todo">+ To-do</button>
+    <section class="area-submit" aria-labelledby="submit-heading">
+      <h2 class="sr-only" id="submit-heading">Finish</h2>
+      <div class="chrome">
+        <button type="button" id="undo" disabled>Undo</button>
+        <button type="button" id="redo" disabled>Redo</button>
+        <button type="button" id="reset">Reset</button>
+        <button type="button" class="primary" id="submit">Submit</button>
       </div>
-      <div class="tray todos empty" id="todos-tray">No To-dos.</div>
     </section>
 
   </div>

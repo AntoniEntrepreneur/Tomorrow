@@ -18,11 +18,20 @@ test("a Mac screen shows three independently scrolling columns, each add button 
 
   assert.equal(await page.locator("#plan-date").evaluate(el => el.tagName), "H1");
 
-  const headings = await page.$$eval(
-    "#flexcol-heading, #draftscol-heading, #centre-heading, #todos-heading",
-    els => els.map(el => el.tagName)
+  // Every column is a region labelled by its own second-level heading.
+  const labelledRegions = await page.$$eval("[aria-labelledby]", els =>
+    els.map(el => {
+      const heading = document.getElementById(el.getAttribute("aria-labelledby"));
+      return [el.className.split(" ")[0], heading && heading.tagName];
+    })
   );
-  assert.deepEqual(headings, ["H2", "H2", "H2", "H2"]);
+  for (const area of ["area-flexcol", "area-draftscol", "area-centre", "area-todos", "area-submit"]) {
+    assert.deepEqual(
+      labelledRegions.find(([className]) => className === area),
+      [area, "H2"],
+      `${area} is a region labelled by an H2`
+    );
+  }
 
   const flexBox = await page.locator(".area-flexcol").boundingBox();
   const centreBox = await page.locator(".area-centre").boundingBox();
@@ -117,13 +126,19 @@ test("below 1080px the page is one scrolling column with nothing fixed or sticky
     "no visible element is fixed or sticky below 1080px"
   );
 
-  const flexBox = await page.locator(".area-flexcol").boundingBox();
-  const draftsBox = await page.locator(".area-draftscol").boundingBox();
-  const centreBox = await page.locator(".area-centre").boundingBox();
-  const submitBox = await page.locator(".area-submit").boundingBox();
-  assert.ok(flexBox.y < centreBox.y, "unplaced Flex folds above the rail");
-  assert.ok(draftsBox.y < centreBox.y, "Drafts folds above the rail");
-  assert.ok(centreBox.y < submitBox.y, "history and Submit come after the rail");
+  // Top to bottom: date and weather, unplaced Flex and Drafts, the rail, To-dos,
+  // then history and Submit.
+  const orderedTops = [];
+  for (const selector of [".area-dateweather", ".area-flexcol", ".area-draftscol", ".area-centre", ".area-todos", ".area-submit"]) {
+    const box = await page.locator(selector).boundingBox();
+    orderedTops.push([selector, box.y]);
+  }
+  for (let i = 1; i < orderedTops.length; i += 1) {
+    assert.ok(
+      orderedTops[i - 1][1] < orderedTops[i][1],
+      `${orderedTops[i - 1][0]} comes above ${orderedTops[i][0]} in one-column mode`
+    );
+  }
 
   await page.setViewportSize({ width: 720, height: 450 });
   await page.locator("#submit").scrollIntoViewIfNeeded();
