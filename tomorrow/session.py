@@ -2081,6 +2081,7 @@ def session_view(
         "bounds": bounds_view,
         "template_offer": document["template_offer"],
         "show_template_offer": _show_template_offer(repo_root, document),
+        "session_has_items": _session_has_items(document),
         "drafts": [
             _draft_view(item, anchors=anchors, wake=wake_time)
             for item in document["drafts"]

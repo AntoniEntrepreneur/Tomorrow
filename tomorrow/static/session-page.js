@@ -397,6 +397,7 @@ function restoreAutofilled(form, fieldNames) {
 
     let pendingRetry = null;
     let sessionClosed = false;
+    let libraryPickerOpener = null;
 
     function hideServerDown() {
       pendingRetry = null;
@@ -629,6 +630,100 @@ function restoreAutofilled(form, fieldNames) {
     function renderTemplateOffer(session) {
       document.getElementById("template-offer").hidden = !session.show_template_offer;
     }
+
+    function libraryRow(label, meta, buttonLabel, { disabled = false, title = "" } = {}) {
+      const row = document.createElement("div");
+      row.className = "library-row";
+      const text = document.createElement("span");
+      text.innerHTML = '<span class="library-row-label"></span>' +
+        (meta ? '<span class="library-row-meta"></span>' : "");
+      text.querySelector(".library-row-label").textContent = label;
+      if (meta) text.querySelector(".library-row-meta").textContent = meta;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = buttonLabel;
+      button.disabled = disabled;
+      if (title) button.title = title;
+      row.appendChild(text);
+      row.appendChild(button);
+      return { row, button };
+    }
+
+    async function renderLibraryPicker() {
+      const errorEl = document.getElementById("library-picker-error");
+      errorEl.hidden = true;
+      const activityList = document.getElementById("library-activity-list");
+      const dayList = document.getElementById("library-day-list");
+      activityList.innerHTML = "";
+      dayList.innerHTML = "";
+      const response = await fetchOrServerDown("/api/library", { method: "GET" }, renderLibraryPicker);
+      if (!response) return;
+      const data = await response.json();
+
+      if (!data.activity_templates.length) {
+        activityList.innerHTML = '<p class="library-empty">No Activity Templates yet.</p>';
+      }
+      data.activity_templates.forEach(activity => {
+        const meta = activity.start
+          ? ("Anchor · " + activity.start)
+          : ("Flex" + (activity.duration_minutes ? (" · " + activity.duration_minutes + " min") : ""));
+        const { row, button } = libraryRow(activity.name, meta, "Add");
+        button.addEventListener("click", async () => {
+          const result = await mutate(
+            "/api/activity-template/insert",
+            { activity_id: activity.id },
+            data => { errorEl.textContent = data.error || "Something went wrong."; errorEl.hidden = false; }
+          );
+          if (result) closeLibraryPicker();
+        });
+        activityList.appendChild(row);
+      });
+
+      const reasonEl = document.getElementById("library-day-reason");
+      const blockedByOwnItems = Boolean(state.current && state.current.session_has_items);
+      reasonEl.hidden = !blockedByOwnItems;
+      reasonEl.textContent = blockedByOwnItems
+        ? "Day Templates are disabled because you've already added items to tonight's Session."
+        : "";
+      if (!data.day_templates.length) {
+        dayList.innerHTML = '<p class="library-empty">No Day Templates yet.</p>';
+      }
+      data.day_templates.forEach(template => {
+        const { row, button } = libraryRow(
+          template.name,
+          template.weekday || "",
+          "Apply",
+          { disabled: blockedByOwnItems, title: blockedByOwnItems ? reasonEl.textContent : "" }
+        );
+        button.addEventListener("click", async () => {
+          const result = await mutate(
+            "/api/template",
+            { action: "apply_named", template_id: template.id },
+            data => { errorEl.textContent = data.error || "Something went wrong."; errorEl.hidden = false; }
+          );
+          if (result) closeLibraryPicker();
+        });
+        dayList.appendChild(row);
+      });
+    }
+
+    function openLibraryPicker() {
+      libraryPickerOpener = document.activeElement;
+      const dialog = document.getElementById("library-picker");
+      dialog.showModal();
+      renderLibraryPicker();
+    }
+
+    function closeLibraryPicker() {
+      const dialog = document.getElementById("library-picker");
+      if (dialog.open) dialog.close();
+    }
+
+    document.getElementById("library-picker").addEventListener("close", () => {
+      const opener = libraryPickerOpener;
+      libraryPickerOpener = null;
+      if (opener && document.contains(opener)) opener.focus();
+    });
 
     function openSheet(html, kind) {
       const backdrop = document.getElementById("sheet-backdrop");
@@ -1566,6 +1661,8 @@ function restoreAutofilled(form, fieldNames) {
     });
     document.getElementById("stamp-draft").addEventListener("click", sheetAddDraft);
     document.getElementById("stamp-todo").addEventListener("click", sheetAddTodo);
+    document.getElementById("stamp-library").addEventListener("click", openLibraryPicker);
+    document.getElementById("library-picker-close").addEventListener("click", closeLibraryPicker);
     document.getElementById("wake-cap").addEventListener("click", () => sheetEditBound("wake"));
     document.getElementById("sleep-cap").addEventListener("click", () => sheetEditBound("sleep"));
 
@@ -2190,6 +2287,10 @@ function restoreAutofilled(form, fieldNames) {
       return !!(target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA"));
     }
 
+    function isAnyDialogOpen() {
+      return document.getElementById("library-picker").open;
+    }
+
     document.addEventListener("keydown", event => {
       if (sessionClosed) return;
       if (event.key === "Escape" && state.sheetOpen) {
@@ -2199,7 +2300,7 @@ function restoreAutofilled(form, fieldNames) {
       const key = event.key.toLowerCase();
       const modifier = event.metaKey || event.ctrlKey;
       if (!modifier) {
-        if (state.sheetOpen) return;
+        if (state.sheetOpen || isAnyDialogOpen()) return;
         if (isTypingTarget(event.target)) return;
         if (key === "a") {
           event.preventDefault();
