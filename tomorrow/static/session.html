@@ -48,6 +48,10 @@
       color: var(--muted);
       font-weight: 700;
     }
+    .col-head-buttons {
+      display: flex;
+      gap: 0.5rem;
+    }
     .add-button {
       background: transparent;
       color: var(--ink);
@@ -466,6 +470,63 @@
     .sheet .timing-field.is-authoritative input { border-color: var(--wick); box-shadow: 0 0 0 1px rgba(224,168,74,0.35); }
     .sheet .timing-field.is-derived { opacity: 0.55; }
     .sheet .field-error { font-size: 0.8rem; color: var(--danger); margin-bottom: 0.6rem; }
+
+    .library-picker {
+      width: min(30rem, 92vw);
+      max-height: 85dvh;
+      overflow: auto;
+      background: var(--paper);
+      color: var(--ink);
+      border: 1px solid rgba(224,168,74,0.28);
+      border-radius: 16px;
+      padding: 1.1rem 1.15rem 1.35rem;
+    }
+    .library-picker::backdrop { background: rgba(10,12,16,0.55); }
+    .library-picker h2 { font-size: 1.05rem; font-weight: 600; margin-bottom: 0.6rem; }
+    .library-picker h3 {
+      font-size: 0.78rem;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--muted);
+      font-weight: 700;
+      margin: 0.9rem 0 0.4rem;
+    }
+    .library-picker .hint { font-size: 0.8rem; color: var(--muted); margin-bottom: 0.4rem; }
+    .library-picker .field-error { font-size: 0.8rem; color: var(--danger); margin-bottom: 0.6rem; }
+    .library-list { display: flex; flex-direction: column; gap: 0.5rem; }
+    .library-empty { font-size: 0.82rem; color: var(--muted); }
+    .library-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 0.6rem;
+      padding: 0.5rem 0.65rem;
+      border: 1px solid rgba(224,168,74,0.18);
+      border-radius: 8px;
+    }
+    .library-row .library-row-label { font-size: 0.9rem; }
+    .library-row .library-row-meta { font-size: 0.78rem; color: var(--muted); display: block; }
+    .library-row button {
+      font: 600 0.82rem/1 var(--font-sans);
+      padding: 0.5rem 0.8rem;
+      border-radius: 8px;
+      border: none;
+      cursor: pointer;
+      background: var(--wick);
+      color: #12161f;
+      min-height: 28px;
+    }
+    .library-row button:disabled { background: rgba(224,168,74,0.25); color: var(--muted); cursor: not-allowed; }
+    .library-picker .actions { display: flex; justify-content: flex-end; margin-top: 1rem; }
+    .library-picker .actions button {
+      font: 600 0.85rem/1 var(--font-sans);
+      padding: 0.55rem 0.85rem;
+      border-radius: 8px;
+      border: 1px solid rgba(224,168,74,0.28);
+      background: transparent;
+      color: var(--ink);
+      cursor: pointer;
+    }
     #template-editor {
       display: grid;
       gap: 0.75rem;
@@ -539,7 +600,8 @@
     }
 
     body.template-mode .area-draftscol,
-    body.template-mode .area-todos {
+    body.template-mode .area-todos,
+    body.template-mode #stamp-library {
       display: none !important;
     }
 
@@ -743,7 +805,10 @@
     <section class="area-centre" aria-labelledby="centre-heading">
       <div class="col-head">
         <h2 id="centre-heading">The day</h2>
-        <button type="button" class="add-button anchor" id="stamp-anchor">+ Anchor</button>
+        <div class="col-head-buttons">
+          <button type="button" class="add-button anchor" id="stamp-anchor">+ Anchor</button>
+          <button type="button" class="add-button library" id="stamp-library">From Library</button>
+        </div>
       </div>
 
       <form id="template-editor" hidden data-mode="template">
@@ -812,6 +877,23 @@
   <div class="sheet-backdrop" id="sheet-backdrop" hidden>
     <div class="sheet" id="sheet"></div>
   </div>
+
+  <dialog class="library-picker" id="library-picker" aria-labelledby="library-picker-heading">
+    <h2 id="library-picker-heading">From Library</h2>
+    <p class="field-error" id="library-picker-error" hidden></p>
+    <section aria-labelledby="library-activity-heading">
+      <h3 id="library-activity-heading">Activity Templates</h3>
+      <div class="library-list" id="library-activity-list"></div>
+    </section>
+    <section aria-labelledby="library-day-heading">
+      <h3 id="library-day-heading">Day Templates</h3>
+      <p class="hint" id="library-day-reason" hidden></p>
+      <div class="library-list" id="library-day-list"></div>
+    </section>
+    <div class="actions">
+      <button type="button" class="ghost" id="library-picker-close">Close</button>
+    </div>
+  </dialog>
 
   <div id="toast" class="toast" role="status" aria-live="polite" hidden>
     <span class="toast-message"></span>

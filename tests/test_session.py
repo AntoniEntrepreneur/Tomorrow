@@ -2708,6 +2708,27 @@ def test_template_offer_hides_while_the_session_has_items(
     assert view["template_offer"] == "pending"
     assert view["show_template_offer"] is False
     assert view["flexes"]
+    assert view["session_has_items"] is True
+
+
+def test_session_has_items_is_false_for_a_source_daily_flex(tmp_path: Path) -> None:
+    _write_defaults(tmp_path)
+    _write_session(
+        tmp_path,
+        {
+            "plan_date": "2026-08-11",
+            "bounds": {"wake": "06:30", "sleep": "23:00"},
+            "template_offer": "pending",
+            "drafts": [],
+            "anchors": [],
+            "flexes": [{"id": "f1", "name": "Morning Routine", "duration_minutes": 30, "start": None, "source": "daily"}],
+            "undo": {"past": [], "future": []},
+        },
+    )
+
+    view = session_view(tmp_path, output_dir=tmp_path / "Desktop", now=datetime(2026, 8, 10, 22, 0))
+
+    assert view["session_has_items"] is False
 
 
 def test_template_offer_hides_when_a_draft_remains(tmp_path: Path) -> None:
