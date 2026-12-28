@@ -615,6 +615,8 @@ def test_session_http_library_and_suggest_endpoints_consume_public_library(
 
 
 def test_place_refusal_over_http_reports_reason_and_next_free_start(tmp_path: Path) -> None:
+    """Issue #179: /api/place refuses a Flex past sleep with the reason and the
+    next free start, and leaves the Session and its Undo history untouched."""
     _write_defaults(tmp_path)
     now = datetime(2026, 8, 10, 22, 0)
     view = add_flex(
@@ -643,6 +645,8 @@ def test_place_refusal_over_http_reports_reason_and_next_free_start(tmp_path: Pa
 def test_change_duration_refusal_over_http_reports_reason_and_next_free_start(
     tmp_path: Path,
 ) -> None:
+    """Issue #179: /api/change-duration refuses a resize that no longer fits
+    and leaves the placed Flex at its old duration and start."""
     _write_defaults(tmp_path)
     now = datetime(2026, 8, 10, 22, 0)
     view = add_flex(
@@ -762,6 +766,8 @@ def test_edit_flex_rename_and_checklist_allowed_while_clashing(tmp_path: Path) -
 
 
 def test_convert_todo_to_flex_refusal_over_http(tmp_path: Path) -> None:
+    """Issue #179: converting a To-do into a Flex that does not fit is refused,
+    and the To-do stays a To-do."""
     _write_defaults(tmp_path)
     now = datetime(2026, 8, 10, 22, 0)
     view = add_todo(tmp_path, output_dir=_desktop_dir(tmp_path), name="Pack bag", now=now)
@@ -793,6 +799,8 @@ def test_convert_todo_to_flex_refusal_over_http(tmp_path: Path) -> None:
 
 
 def test_promote_draft_to_flex_refusal_over_http(tmp_path: Path) -> None:
+    """Issue #179: promoting a Draft to a Flex that does not fit is refused,
+    and the Draft stays a Draft."""
     _write_defaults(tmp_path)
     now = datetime(2026, 8, 10, 22, 0)
     view = add_draft(tmp_path, output_dir=_desktop_dir(tmp_path), name="Deep work", now=now)

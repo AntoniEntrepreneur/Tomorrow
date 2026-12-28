@@ -528,9 +528,9 @@
       display: none !important;
     }
 
-    .toast-action {
+    /* The one-click fix offered beside a refusal, in the toast and in the sheet. */
+    .toast-action, .sheet .field-error-fix {
       display: block;
-      margin-top: 0.5rem;
       background: none;
       border: 1px solid var(--wick);
       border-radius: 6px;
@@ -541,18 +541,9 @@
       cursor: pointer;
     }
 
-    .sheet .field-error-fix {
-      display: block;
-      margin: -0.3rem 0 0.6rem;
-      background: none;
-      border: 1px solid var(--wick);
-      border-radius: 6px;
-      color: inherit;
-      font: inherit;
-      font-weight: 600;
-      padding: 0.3rem 0.6rem;
-      cursor: pointer;
-    }
+    .toast-action { margin-top: 0.5rem; }
+
+    .sheet .field-error-fix { margin: -0.3rem 0 0.6rem; }
 
     @keyframes toastSlideIn {
       from {

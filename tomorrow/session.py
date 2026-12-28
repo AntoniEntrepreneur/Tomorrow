@@ -712,7 +712,7 @@ class FlexDoesNotFitError(ValueError):
     """Raised when a Flex placement, resize or conversion would not fit.
 
     Carries `next_free_start` ("HH:MM", or `None` when nothing in the day
-    fits) so adapters can offer it alongside the reason (see docs/specs/176,
+    fits) so adapters can offer it alongside the reason (see spec #176,
     Fit rule).
     """
 
@@ -722,10 +722,14 @@ class FlexDoesNotFitError(ValueError):
 
 
 def _document_bounds(document: dict) -> DayBounds:
+    """The Session's day bounds as a domain type."""
+
     return DayBounds(wake=document["bounds"]["wake"], sleep=document["bounds"]["sleep"])
 
 
 def _document_anchors(document: dict) -> tuple[Anchor, ...]:
+    """The Session's Anchors as domain types."""
+
     return tuple(
         Anchor(
             name=item["name"],
@@ -737,14 +741,16 @@ def _document_anchors(document: dict) -> tuple[Anchor, ...]:
 
 
 def _other_placed_flexes(document: dict, *, exclude_item_id: str | None) -> tuple[Flex, ...]:
+    """Every placed Flex but the one being placed, as domain types."""
+
     return tuple(
         Flex(
             name=item["name"],
             duration=timedelta(minutes=item["duration_minutes"]),
-            start=parse_clock(item["start"]) if item.get("start") else None,
+            start=parse_clock(item["start"]),
         )
         for item in document["flexes"]
-        if item.get("id") != exclude_item_id
+        if item.get("id") != exclude_item_id and item.get("start")
     )
 
 
@@ -758,7 +764,7 @@ def _ensure_flex_fits(
 ) -> None:
     """Raise `FlexDoesNotFitError` unless `name` fits at `start` for
     `duration_minutes`. The one fit check every placement route runs
-    (see docs/specs/176, Fit rule): day bounds, Anchor overlap, placed-Flex
+    (see spec #176, Fit rule): day bounds, Anchor overlap, placed-Flex
     overlap, touching edges allowed.
     """
 
@@ -768,7 +774,9 @@ def _ensure_flex_fits(
     proposed_start = parse_clock(start)
     duration = timedelta(minutes=duration_minutes)
 
-    if flex_fits(proposed_start, duration, bounds=bounds, anchors=anchors, other_flexes=other_flexes):
+    if flex_fits(
+        proposed_start, duration, bounds=bounds, anchors=anchors, other_flexes=other_flexes
+    ):
         return
 
     next_free = find_next_free_start(
@@ -1741,10 +1749,9 @@ def edit_bounds(
                     demote_anchor_to_flex(latest_idx)
                     latest_idx = None
 
-        # A placed Flex never moves because an Anchor or day bounds changed
-        # (issue #179, Fit rule): only Anchors are shifted or demoted above.
-        # A Flex a shifted Anchor now clashes with is left for finalize_plan
-        # to mark, not repositioned.
+        # Only Anchors are shifted or demoted above: a placed Flex never moves
+        # because an Anchor or day bounds changed (spec #176, Fit rule). A clash
+        # that results is left for finalize_plan to mark, not repositioned.
 
         current["bounds"]["wake"] = wake or current["bounds"]["wake"]
         current["bounds"]["sleep"] = sleep or current["bounds"]["sleep"]

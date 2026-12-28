@@ -1241,19 +1241,22 @@ function restoreAutofilled(form, fieldNames) {
       }
     }
 
-    // Issue #179: a Flex refusal names the reason and, when one exists, the
-    // next free start -- offered as a one-click fix next to the message.
-    function showFitRefusal(data, retry) {
+    // Issue #179: a Flex refusal names the reason and, when the server offers
+    // a next free start, a one-click fix beside the message -- in the sheet
+    // when a form is open, in the toast when the refusal came from the rail.
+    function showFitRefusal(data, placeAtOfferedStart) {
       const message = (data && data.error) || "Something went wrong.";
-      const nextFreeStart = data && data.next_free_start;
+      const offeredStart = data && data.next_free_start;
+      const fixLabel = offeredStart ? "Place at " + offeredStart : null;
+      const fix = offeredStart ? placeAtOfferedStart : null;
       if (state.sheetOpen) {
-        showSheetError(message, nextFreeStart, retry);
+        showSheetError(message, fixLabel, fix);
       } else {
-        showToast(message, nextFreeStart ? "Place at " + nextFreeStart : null, nextFreeStart ? retry : null);
+        showToast(message, fixLabel, fix);
       }
     }
 
-    function showSheetError(message, nextFreeStart, onUseNextFreeStart) {
+    function showSheetError(message, actionLabel, onAction) {
       const sheet = document.getElementById("sheet");
       const form = sheet.querySelector("form");
       if (!form) return;
@@ -1265,15 +1268,15 @@ function restoreAutofilled(form, fieldNames) {
       }
       el.textContent = message;
       el.hidden = false;
-      const existingFix = form.querySelector(".field-error-fix");
-      if (existingFix) existingFix.remove();
-      if (nextFreeStart && onUseNextFreeStart) {
-        const fixButton = document.createElement("button");
-        fixButton.type = "button";
-        fixButton.className = "ghost field-error-fix";
-        fixButton.textContent = "Place at " + nextFreeStart;
-        fixButton.addEventListener("click", onUseNextFreeStart);
-        el.insertAdjacentElement("afterend", fixButton);
+      const staleAction = form.querySelector(".field-error-fix");
+      if (staleAction) staleAction.remove();
+      if (actionLabel && onAction) {
+        const actionButton = document.createElement("button");
+        actionButton.type = "button";
+        actionButton.className = "ghost field-error-fix";
+        actionButton.textContent = actionLabel;
+        actionButton.addEventListener("click", onAction);
+        el.insertAdjacentElement("afterend", actionButton);
       }
     }
 
