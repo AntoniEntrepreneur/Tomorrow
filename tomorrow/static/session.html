@@ -409,22 +409,36 @@
     .todo-chip .note { font-size: 0.72rem; opacity: 0.75; white-space: pre-line; overflow-wrap: anywhere; margin-top: 0.2rem; }
     .todo-chip .ops button { border-color: rgba(201,142,200,0.35); }
 
-    .sheet-backdrop {
-      display: none;
-      position: fixed; inset: 0; z-index: 250;
-      background: rgba(10, 12, 16, 0.55);
+    /* A native modal dialog below 1080px, and for every picker (Place,
+       Gap) at every width. At 1080px and up, a form instead reparents into
+       #form-host in the right column, beside the day. */
+    dialog.sheet-backdrop {
+      margin: 0; padding: 0; border: none; background: transparent;
+      max-width: none; max-height: none;
+      z-index: 250;
+    }
+    dialog.sheet-backdrop::backdrop { background: rgba(10, 12, 16, 0.55); }
+    dialog.sheet-backdrop[open] {
+      display: flex;
+      position: fixed; inset: 0;
+      width: 100%; height: 100%;
       align-items: flex-end;
       justify-content: center;
     }
-    .sheet-backdrop.open { display: flex; }
     .sheet {
-      width: min(28rem, 100%);
-      max-height: 85dvh;
+      width: 100%;
+      max-height: 100%;
       overflow: auto;
       background: var(--paper);
       color: var(--ink);
+      border-radius: 10px;
+      padding: 1.1rem 1.15rem 1.5rem;
+    }
+    dialog.sheet-backdrop .sheet {
+      width: min(28rem, 100%);
+      max-height: 85dvh;
       border-radius: 16px 16px 0 0;
-      padding: 1.1rem 1.15rem 2.25rem;
+      padding-bottom: 2.25rem;
       border-top: 1px solid rgba(224,168,74,0.28);
     }
     .sheet h2 { font-size: 1.05rem; font-weight: 600; margin-bottom: 0.85rem; }
@@ -438,9 +452,8 @@
       background: #12161f;
       color: var(--ink);
     }
-    .sheet .row { display: grid; grid-template-columns: 1fr 1fr; gap: 0.6rem; }
-    #promote-start-label[hidden] ~ #duration-label,
-    #edit-start-label[hidden] ~ #duration-label { grid-column: 1 / -1; }
+    .sheet input[type="time"] { color-scheme: dark; }
+    .sheet .row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.6rem; }
     [hidden], .sheet [hidden] { display: none !important; }
     .sheet .actions { display: flex; gap: 0.5rem; margin-top: 1rem; flex-wrap: wrap; }
     .sheet button {
@@ -462,9 +475,7 @@
     .gap-place-label { font-size: 0.85rem; }
     .sheet .hint { font-size: 0.8rem; color: var(--muted); margin-bottom: 0.6rem; }
     .sheet .danger { background: var(--danger); color: #fff; margin-left: auto; }
-    .sheet .timing-field { transition: opacity 120ms ease; }
     .sheet .timing-field.is-authoritative input { border-color: var(--wick); box-shadow: 0 0 0 1px rgba(224,168,74,0.35); }
-    .sheet .timing-field.is-derived { opacity: 0.55; }
     .sheet .field-error { font-size: 0.8rem; color: var(--danger); margin-bottom: 0.6rem; }
     #template-editor {
       display: grid;
@@ -683,9 +694,10 @@
         padding: 1.1rem 1.5rem;
         gap: 0 1.5rem;
         grid-template-columns: minmax(290px, 350px) minmax(420px, 1fr) minmax(300px, 340px);
-        grid-template-rows: auto minmax(0, 1fr) minmax(0, 1fr);
+        grid-template-rows: auto minmax(0, auto) minmax(0, 1fr) minmax(0, 1fr);
         grid-template-areas:
           "dateweather centre submit"
+          ".           centre form"
           "flexcol     centre blockers"
           "draftscol   centre todos";
       }
@@ -697,6 +709,8 @@
       .area-centre { grid-area: centre; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; }
       .area-centre .rail-wrap { flex: 1; }
       .area-submit { grid-area: submit; }
+      /* The form host: the rail stays visible beside it, never covered. */
+      .area-form { grid-area: form; min-height: 0; overflow-y: auto; max-height: 48vh; }
       .area-blockers { grid-area: blockers; min-height: 0; overflow-y: auto; }
       .area-todos { grid-area: todos; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; }
       .area-todos .tray-chips { flex: 1; min-height: 0; overflow-y: auto; }
@@ -807,11 +821,16 @@
       </div>
     </section>
 
+    <!-- The add/edit form host at 1080px and up: beside the day, below the
+         Submit chrome. At narrower widths it stays empty and hidden; the
+         same content lives in the #sheet-backdrop dialog instead. -->
+    <div class="area-form" id="form-host" hidden></div>
+
   </div>
 
-  <div class="sheet-backdrop" id="sheet-backdrop" hidden>
+  <dialog class="sheet-backdrop" id="sheet-backdrop">
     <div class="sheet" id="sheet"></div>
-  </div>
+  </dialog>
 
   <div id="toast" class="toast" role="status" aria-live="polite" hidden>
     <span class="toast-message"></span>

@@ -630,23 +630,46 @@ function restoreAutofilled(form, fieldNames) {
       document.getElementById("template-offer").hidden = !session.show_template_offer;
     }
 
-    function openSheet(html, kind) {
-      const backdrop = document.getElementById("sheet-backdrop");
-      document.getElementById("sheet").innerHTML = html;
-      backdrop.hidden = false;
-      backdrop.classList.add("open");
+    // One form host for every add and edit form, including Checklists, day
+    // bounds and Day Template entries: beside the day in #form-host at
+    // 1080px and up, in the #sheet-backdrop dialog below that. Pickers
+    // (Place, Gap) always use the dialog, so they stay native modal dialogs
+    // at every width.
+    function isWideLayout() {
+      return window.matchMedia("(min-width: 1080px)").matches;
+    }
+
+    function openSheet(html, kind, isPicker) {
+      const sheet = document.getElementById("sheet");
+      sheet.innerHTML = html;
+      const dialog = document.getElementById("sheet-backdrop");
+      const host = document.getElementById("form-host");
+      if (!isPicker && isWideLayout()) {
+        if (dialog.open) dialog.close();
+        host.hidden = false;
+        host.appendChild(sheet);
+      } else {
+        host.hidden = true;
+        dialog.appendChild(sheet);
+        if (!dialog.open) dialog.showModal();
+      }
+      // A form host is open whether it rendered inline beside the day or as
+      // a dialog; this class is the one state marker other code and tests
+      // check for either case.
+      dialog.classList.add("open");
       state.sheetOpen = true;
       state.sheetKind = kind || "edit";
       setChromeEnabled();
-      const first = document.getElementById("sheet").querySelector("[autofocus]") ||
-        document.getElementById("sheet").querySelector("input, button");
+      const first = sheet.querySelector("[autofocus]") || sheet.querySelector("input, button");
       if (first) first.focus();
     }
 
     function closeSheet() {
-      const backdrop = document.getElementById("sheet-backdrop");
-      backdrop.classList.remove("open");
-      backdrop.hidden = true;
+      const dialog = document.getElementById("sheet-backdrop");
+      const host = document.getElementById("form-host");
+      if (dialog.open) dialog.close();
+      dialog.classList.remove("open");
+      host.hidden = true;
       document.getElementById("sheet").innerHTML = "";
       state.sheetOpen = false;
       state.sheetKind = null;
@@ -776,7 +799,6 @@ function restoreAutofilled(form, fieldNames) {
       const defaultKind = item.default_kind || "anchor";
       openSheet(
         "<h2>Edit Draft · " + esc(item.name) + "</h2>" +
-        '<p class="hint">A new opaque id is minted. The Draft’s id does not leak.</p>' +
         '<form id="promote-draft" data-id="' + esc(item.id) + '" data-original-name="' + esc(item.name) + '" data-stripped-name="' + esc(strippedName) + '">' +
         '<label>Name <input name="name" required value="' + esc(strippedName) + '"></label>' +
         '<label>Promote to <select name="kind">' +
@@ -991,7 +1013,9 @@ function restoreAutofilled(form, fieldNames) {
         '<form id="place-flex" data-id="' + esc(item.id) + '">' +
         '<label>Start <input name="start" type="time" required></label>' +
         '<div class="actions"><button class="primary" type="submit">Place</button>' +
-        '<button type="button" class="ghost" data-close>Cancel</button></div></form>'
+        '<button type="button" class="ghost" data-close>Cancel</button></div></form>',
+        "edit",
+        true
       );
     }
 
@@ -1019,7 +1043,9 @@ function restoreAutofilled(form, fieldNames) {
         "<h2>Place into this Gap</h2>" +
         '<p class="hint">Gap ' + esc(gapStart) + "–" + esc(gapEnd) + ". Stamp Flex to add to the tray; clicking a Gap Places it.</p>" +
         '<div class="gap-place-list">' + (opts || "<span>No unplaced Flex.</span>") + "</div>" +
-        '<div class="actions"><button type="button" class="ghost" data-close>Cancel</button></div>'
+        '<div class="actions"><button type="button" class="ghost" data-close>Cancel</button></div>',
+        "edit",
+        true
       );
     }
 
@@ -1353,7 +1379,10 @@ function restoreAutofilled(form, fieldNames) {
     }
 
     let mutating = false;
-    async function mutate(path, payload, onError) {
+    // `reopen`, when given, replaces the default close-on-success: Draft and
+    // To-do forms stay open and empty, ready for the next item (story 44),
+    // while Anchor and Flex keep closing after saving.
+    async function mutate(path, payload, onError, reopen) {
       if (mutating || sessionClosed) return null;
       mutating = true;
       const submitButton = document.querySelector("#sheet button[type='submit']");
@@ -1374,8 +1403,8 @@ function restoreAutofilled(form, fieldNames) {
           }
           return null;
         }
-        closeSheet();
         render(data);
+        if (reopen) reopen(); else closeSheet();
         return data;
       } finally {
         mutating = false;
@@ -1798,12 +1827,16 @@ function restoreAutofilled(form, fieldNames) {
     });
 
     document.getElementById("sheet-backdrop").addEventListener("click", event => {
-      if (event.target.id === "sheet-backdrop" || event.target.dataset.close !== undefined) {
+      if (event.target.id === "sheet-backdrop") {
         closeSheet();
       }
     });
 
     document.getElementById("sheet").addEventListener("click", async event => {
+      if (event.target.dataset.close !== undefined) {
+        closeSheet();
+        return;
+      }
       const resetField = event.target.dataset.resetField;
       if (resetField) {
         event.preventDefault();
@@ -2114,7 +2147,7 @@ function restoreAutofilled(form, fieldNames) {
         await mutate("/api/add", {
           kind: "draft",
           name: form.name.value
-        });
+        }, null, sheetAddDraft);
         return;
       }
       if (form.id === "promote-draft") {
@@ -2135,7 +2168,7 @@ function restoreAutofilled(form, fieldNames) {
           kind: "todo",
           name: form.name.value,
           note: form.note.value
-        });
+        }, null, sheetAddTodo);
         return;
       }
       if (form.id === "edit-draft") {
