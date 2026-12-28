@@ -84,7 +84,11 @@ function applySnapshot(form, values) {
     const field = form.elements[name];
     if (!field) return;
     field.value = values[name];
-    field.dispatchEvent(new Event("input", { bubbles: true }));
+    // The Name field alone triggers an Activity Template lookup on "input"
+    // (suggestFromName), which can overwrite an unrelated field such as
+    // Checklist once it resolves. Restoring a kept snapshot is not the user
+    // retyping the name, so that lookup must not fire a second time here.
+    if (name !== "name") field.dispatchEvent(new Event("input", { bubbles: true }));
     field.dispatchEvent(new Event("change", { bubbles: true }));
   });
 }
@@ -102,6 +106,18 @@ function captureUnsavedFromOpenForm() {
   const current = formSnapshot(form);
   if (snapshotsEqual(pristine, current)) delete state.unsaved[key];
   else state.unsaved[key] = current;
+  refreshUnsavedMarks();
+}
+
+// The rail, tray, Drafts and To-dos only redraw their "unsaved" mark when
+// told to: closing a form never mutates session data, so nothing else
+// would otherwise trigger a re-render to pick up a change to state.unsaved.
+function refreshUnsavedMarks() {
+  if (!state.current) return;
+  renderRail(state.current);
+  renderTray(state.current);
+  renderDrafts(state.current);
+  renderTodos(state.current);
 }
 
 // Called once a form has rendered its default or original values: restores
@@ -135,6 +151,7 @@ function discardUnsavedForm(form) {
   });
   const banner = form.querySelector(".unsaved-banner");
   if (banner) banner.remove();
+  refreshUnsavedMarks();
 }
 
 function hasUnsaved(kind, id) {
@@ -1817,13 +1834,13 @@ function openUnsavedItemForm(key) {
     async function dropFlex(itemId) {
       const item = findFlex(itemId);
       state.armedFlexId = state.armedFlexId === itemId ? null : state.armedFlexId;
-      const data = await mutate("/api/drop", { kind: "flex", id: itemId });
+      const data = await mutate("/api/drop", { kind: "flex", id: itemId }, null, null, unsavedKeyFor("flex", itemId));
       if (data) showDropToast(item, "Flex");
     }
 
     async function dropDraft(itemId) {
       const item = findDraft(itemId);
-      const data = await mutate("/api/drop", { kind: "draft", id: itemId });
+      const data = await mutate("/api/drop", { kind: "draft", id: itemId }, null, null, unsavedKeyFor("draft", itemId));
       if (data) showDropToast(item, "Draft");
     }
 
@@ -2077,7 +2094,7 @@ function openUnsavedItemForm(key) {
 
     async function dropTodo(itemId) {
       const item = findTodo(itemId);
-      const data = await mutate("/api/drop", { kind: "todo", id: itemId });
+      const data = await mutate("/api/drop", { kind: "todo", id: itemId }, null, null, unsavedKeyFor("todo", itemId));
       if (data) showDropToast(item, "To-do");
     }
 
@@ -2101,6 +2118,12 @@ function openUnsavedItemForm(key) {
     });
 
     document.getElementById("sheet").addEventListener("click", async event => {
+      if (event.target.dataset.discardUnsaved !== undefined) {
+        event.preventDefault();
+        const form = event.target.closest("form");
+        if (form) discardUnsavedForm(form);
+        return;
+      }
       if (event.target.dataset.close !== undefined) {
         closeSheet();
         return;
@@ -2169,7 +2192,7 @@ function openUnsavedItemForm(key) {
         const form = document.getElementById("edit-activity");
         const kind = (form && form.kind && form.kind.value) || (form && form.dataset.sourceKind) || "anchor";
         const name = (form && form.name && form.name.value) || "Item";
-        const data = await mutate("/api/edit", { kind: kind, id: dropActivityId, remove: true });
+        const data = await mutate("/api/edit", { kind: kind, id: dropActivityId, remove: true }, null, null, unsavedKeyFor(kind, dropActivityId));
         if (data) showUndoToast(`Dropped “${name}”`);
         return;
       }
@@ -2195,7 +2218,7 @@ function openUnsavedItemForm(key) {
       if (saveDraftNameId) {
         event.preventDefault();
         const form = document.getElementById("promote-draft");
-        await mutate("/api/edit", { kind: "draft", id: saveDraftNameId, name: form.name.value });
+        await mutate("/api/edit", { kind: "draft", id: saveDraftNameId, name: form.name.value }, null, null, unsavedKeyFor("draft", saveDraftNameId));
         return;
       }
       const dropTodoId = event.target.dataset.dropTodo;
@@ -2308,7 +2331,7 @@ function openUnsavedItemForm(key) {
           duration_minutes: duration,
           checklist: checklistPayload(form),
           checklist_items: checklistItemsPayload(form)
-        });
+        }, null, null, unsavedKeyFor("anchor", null));
         return;
       }
       if (form.id === "template-entry") {
@@ -2408,14 +2431,14 @@ function openUnsavedItemForm(key) {
           duration_minutes: Number(form.duration_minutes.value),
           checklist: checklistPayload(form),
           checklist_items: checklistItemsPayload(form)
-        });
+        }, null, null, unsavedKeyFor("flex", null));
         return;
       }
       if (form.id === "add-draft") {
         await mutate("/api/add", {
           kind: "draft",
           name: form.name.value
-        }, null, sheetAddDraft);
+        }, null, sheetAddDraft, unsavedKeyFor("draft", null));
         return;
       }
       if (form.id === "promote-draft") {
@@ -2428,7 +2451,7 @@ function openUnsavedItemForm(key) {
           payload.checklist_items = checklistItemsPayload(form);
           if (form.kind.value === "anchor") payload.start = clockValue(form.start);
         }
-        await mutate("/api/promote", payload);
+        await mutate("/api/promote", payload, null, null, unsavedKeyFor("draft", form.dataset.id));
         return;
       }
       if (form.id === "add-todo") {
@@ -2436,7 +2459,7 @@ function openUnsavedItemForm(key) {
           kind: "todo",
           name: form.name.value,
           note: form.note.value
-        }, null, sheetAddTodo);
+        }, null, sheetAddTodo, unsavedKeyFor("todo", null));
         return;
       }
       if (form.id === "edit-draft") {
@@ -2470,7 +2493,7 @@ function openUnsavedItemForm(key) {
           payload.checklist = checklistPayload(form);
           payload.checklist_items = checklistItemsPayload(form);
         }
-        await mutate("/api/edit", payload);
+        await mutate("/api/edit", payload, null, null, unsavedKeyFor(kind, form.dataset.id));
         return;
       }
       if (form.id === "edit-bounds") {
@@ -2483,7 +2506,7 @@ function openUnsavedItemForm(key) {
         }
         const payload = { kind: "bounds" };
         payload[form.dataset.which] = clockValue(form.clock);
-        await mutate("/api/edit", payload);
+        await mutate("/api/edit", payload, null, null, unsavedKeyFor("bounds", form.dataset.which));
       }
     });
 
@@ -2556,6 +2579,13 @@ function openUnsavedItemForm(key) {
 
     async function trySubmit() {
       if (submitting || sessionClosed) return;
+      captureUnsavedFromOpenForm();
+      const unsavedKeys = Object.keys(state.unsaved);
+      if (unsavedKeys.length > 0) {
+        openUnsavedItemForm(unsavedKeys[0]);
+        showToast("Save or discard your changes here first.");
+        return;
+      }
       state.submitAttempted = true;
       const blockers = (state.current && state.current.blockers) || [];
       if (blockers.length > 0) {

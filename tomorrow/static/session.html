@@ -353,6 +353,9 @@
     .icloud-tag { font-size: 0.7rem; color: var(--muted); margin-left: 0.35rem; }
     .overdue-tag { font-size: 0.7rem; color: var(--wick); margin-left: 0.35rem; }
     .daily-tag { font-size: 0.7rem; color: var(--muted); margin-left: 0.35rem; }
+    .unsaved-tag { font-size: 0.7rem; color: var(--draft); margin-left: 0.35rem; }
+    .has-unsaved { box-shadow: inset 2px 0 0 0 var(--draft); }
+    .block.has-unsaved { outline: 2px solid var(--draft); outline-offset: -1px; }
     .block-range { font-family: var(--font-mono); font-size: 0.7rem; opacity: 0.6; margin-top: 0.12rem; }
     .gap {
       position: relative;
@@ -481,6 +484,19 @@
     .sheet .danger { background: var(--danger); color: #fff; margin-left: auto; }
     .sheet .timing-field.is-authoritative input { border-color: var(--wick); box-shadow: 0 0 0 1px rgba(224,168,74,0.35); }
     .sheet .field-error { font-size: 0.8rem; color: var(--danger); margin-bottom: 0.6rem; }
+    .unsaved-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.6rem;
+      font-size: 0.8rem;
+      color: var(--draft);
+      border: 1px solid var(--draft);
+      border-radius: 8px;
+      padding: 0.4rem 0.6rem;
+      margin-bottom: 0.8rem;
+    }
+    .unsaved-banner button { min-height: 28px; }
 
     .library-picker {
       width: min(30rem, 92vw);
