@@ -4,6 +4,7 @@ const { setupRealServerBrowserTest, addAnchor } = require("./real_server.cjs");
 
 const env = setupRealServerBrowserTest();
 
+// Stories 34, 38 and 39, and story 59: three columns, compact date, add buttons beside their destination.
 test("a Mac screen shows three independently scrolling columns, each add button beside its destination, and labelled regions with headings", async () => {
   const { browser, baseUrl } = env;
   const page = await browser.newPage();
@@ -68,6 +69,7 @@ test("a Mac screen shows three independently scrolling columns, each add button 
   await page.close();
 });
 
+// Stories 35 and 36: a long Drafts list and a long name stay inside the layout.
 test("many Drafts scroll inside their own column without growing the page, and a very long name causes no sideways scroll", async () => {
   const { browser, baseUrl } = env;
   const page = await browser.newPage();
@@ -108,6 +110,7 @@ test("many Drafts scroll inside their own column without growing the page, and a
   await page.close();
 });
 
+// Story 37: one scrolling column in a narrow or zoomed window, with every item reachable.
 test("below 1080px the page is one scrolling column with nothing fixed or sticky, unplaced Flex and Drafts fold above the rail, and every item can be reached at 720x450", async () => {
   const { browser, baseUrl } = env;
   const page = await browser.newPage();

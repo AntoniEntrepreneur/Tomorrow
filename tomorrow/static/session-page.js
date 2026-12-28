@@ -1459,7 +1459,6 @@ function restoreAutofilled(form, fieldNames) {
         document.getElementById("undo").hidden = true;
         document.getElementById("redo").hidden = true;
         document.getElementById("reset").hidden = true;
-        document.getElementById("todos-tray").hidden = true;
         document.getElementById("template-mode-label").textContent =
           "Reusable Day Template · " + (template.template_id || "new");
         document.getElementById("template-editor").onsubmit = async (event) => {
