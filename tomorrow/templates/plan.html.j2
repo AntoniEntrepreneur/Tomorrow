@@ -13,21 +13,12 @@
       }
     } catch (_) {}
   </script>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:ital,wght@0,400;0,500;1,400&family=Instrument+Serif:ital@0;1&family=Outfit:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>{{ shared_style|safe }}</style>
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
     :root {
       color-scheme: dark;
-      --bg: #1a1714;
-      --rail: #948877;
-      --ink: #ece4d8;
-      --anchor: #7fae8a;
-      --anchor-bg: #213027;
-      --flex: #b8987f;
-      --flex-bg: #2a241f;
       --prep-bg: #221e1a;
       --prep-border: #3a332c;
       --gap-line: rgba(255,255,255,0.14);
@@ -155,7 +146,7 @@
     .v-tl-base {
       background: var(--bg);
       color: var(--ink);
-      font-family: "Outfit", system-ui, sans-serif;
+      font-family: var(--font-sans);
       min-height: 100dvh;
     }
     .v-tl-base .shell {
@@ -188,7 +179,7 @@
     }
     .v-tl-base .theme-toggle:focus-visible { outline: 2px solid var(--anchor); outline-offset: 2px; }
     .v-tl-base .plan-date {
-      font-family: "Instrument Serif", Georgia, serif;
+      font-family: var(--font-serif);
       font-size: 1.65rem;
       font-weight: 400;
       width: 100%;
@@ -210,18 +201,7 @@
     .v-tl-base .block {
       position: relative;
       margin-bottom: 0.35rem;
-      border-radius: 8px;
       padding: 0.65rem 0.85rem;
-      border-left: 3px solid transparent;
-    }
-    .v-tl-base .block.anchor {
-      background: var(--anchor-bg);
-      border-left-color: var(--anchor);
-    }
-    .v-tl-base .block.flex {
-      background: var(--flex-bg);
-      border-left-color: var(--flex);
-      border-left-style: dashed;
     }
     .v-tl-base .block.gap-filler {
       background: transparent;
@@ -239,20 +219,20 @@
       left: -3.25rem;
       width: 2.75rem;
       text-align: right;
-      font-family: "DM Mono", monospace;
+      font-family: var(--font-mono);
       font-size: 0.72rem;
       color: var(--rail);
       top: 0.7rem;
     }
     .v-tl-base .block-title { font-weight: 600; font-size: 0.95rem; }
     .v-tl-base .block-range {
-      font-family: "DM Mono", monospace;
+      font-family: var(--font-mono);
       font-size: 0.72rem;
       opacity: 0.55;
       margin-top: 0.15rem;
     }
     .v-tl-base .bounds-cap {
-      font-family: "DM Mono", monospace;
+      font-family: var(--font-mono);
       font-size: 0.72rem;
       color: var(--rail);
       padding: 0.5rem 0;
@@ -309,7 +289,7 @@
     .v-tl-accordion .prep-bundle summary::-webkit-details-marker { display: none; }
     .v-tl-accordion .prep-bundle summary::after {
       content: "+";
-      font-family: "DM Mono", monospace;
+      font-family: var(--font-mono);
       font-size: 0.85rem;
       color: var(--rail);
       font-weight: 400;
@@ -326,7 +306,7 @@
       margin-left: 0.35rem;
     }
     .v-tl-accordion .bundle-count {
-      font-family: "DM Mono", monospace;
+      font-family: var(--font-mono);
       font-size: 0.68rem;
       font-weight: 400;
       color: var(--rail);

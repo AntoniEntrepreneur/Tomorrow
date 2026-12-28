@@ -478,6 +478,34 @@ def test_static_clock_module_served_and_construction_shared_removed(tmp_path: Pa
         _stop_server(server, thread)
 
 
+def test_static_serves_shared_stylesheet_and_bundled_fonts(tmp_path: Path) -> None:
+    """The local server serves the shared stylesheet and bundled fonts, and the page asks for no external one."""
+
+    _write_defaults(tmp_path)
+    server, thread = _start_server(tmp_path)
+    try:
+        status, body = _http(server, "GET", "/static/shared.css")
+        assert status == 200
+        assert b"Instrument Serif" in body
+        assert b"fonts.googleapis.com" not in body
+        assert b"fonts.gstatic.com" not in body
+
+        status, body = _http(server, "GET", "/static/fonts/outfit-variable.woff2")
+        assert status == 200
+        assert body[:4] == b"wOF2"
+
+        status, _ = _http(server, "GET", "/static/fonts/does-not-exist.woff2")
+        assert status == 404
+
+        status, body = _http(server, "GET", "/")
+        assert status == 200
+        assert b"fonts.googleapis.com" not in body
+        assert b"fonts.gstatic.com" not in body
+        assert b'href="/static/shared.css"' in body
+    finally:
+        _stop_server(server, thread)
+
+
 def test_session_module_has_no_server_lifecycle_methods_or_http_adapter_imports() -> None:
     import tomorrow.session as session_mod
 

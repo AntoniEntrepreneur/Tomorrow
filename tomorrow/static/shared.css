@@ -1,0 +1,81 @@
+/* Shared fonts, color tokens and block shapes for the Session and the Plan.
+   The Session links this file; the Plan writes it inline with fonts embedded,
+   so it stays a standalone file. */
+
+@font-face {
+  font-family: "Instrument Serif";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("fonts/instrument-serif-400.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Instrument Serif";
+  font-style: italic;
+  font-weight: 400;
+  font-display: swap;
+  src: url("fonts/instrument-serif-400-italic.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Outfit";
+  font-style: normal;
+  font-weight: 400 600;
+  font-display: swap;
+  src: url("fonts/outfit-variable.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "DM Mono";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("fonts/dm-mono-400.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "DM Mono";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("fonts/dm-mono-500.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "DM Mono";
+  font-style: italic;
+  font-weight: 400;
+  font-display: swap;
+  src: url("fonts/dm-mono-400-italic.woff2") format("woff2");
+}
+
+:root {
+  --font-serif: "Instrument Serif", Georgia, serif;
+  --font-sans: "Outfit", system-ui, sans-serif;
+  --font-mono: "DM Mono", monospace;
+
+  --bg: #1a1714;
+  --ink: #ece4d8;
+  --rail: #948877;
+  --anchor: #7fae8a;
+  --anchor-bg: #213027;
+  --flex: #b8987f;
+  --flex-bg: #2a241f;
+}
+
+.block {
+  /* Session blocks are buttons, which would otherwise show a native border. */
+  border: none;
+  border-radius: 8px;
+}
+
+.block.anchor {
+  background: var(--anchor-bg);
+  border-left: 3px solid var(--anchor);
+}
+
+.block.flex {
+  background: var(--flex-bg);
+  border-left: 3px dashed var(--flex);
+}
