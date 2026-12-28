@@ -58,6 +58,11 @@ test("Gap split-half placement dispatches place request at start or wake-relativ
   const req1 = await placeReq1;
   assert.deepEqual(req1.postDataJSON(), { id: "flex-1", start: "07:00" });
 
+  // The picker only takes focus when it is shown as a modal afresh, so the
+  // next Gap click has to wait for this one to close or the pre-focus
+  // assertions below race it.
+  await page.locator("#sheet-backdrop.open").waitFor({ state: "detached" });
+
   // 2. Click lower half (>= 50% height) with armed flex across midnight -> flush against gap.end (00:30 - 60 min = 23:30)
   await page.locator('[data-arm="flex-1"] .name').click();
   assert.equal(await page.locator('[data-arm="flex-1"]').evaluate(el => el.classList.contains("armed")), true);
@@ -303,6 +308,11 @@ test("Place into this Gap sheet offers At start and At end actions and prioritiz
   const req1 = await placeReq1;
   assert.deepEqual(req1.postDataJSON(), { id: "flex-1", start: "07:00" });
 
+  // The picker only takes focus when it is shown as a modal afresh, so the
+  // next Gap click has to wait for this one to close or the pre-focus
+  // assertions below race it.
+  await page.locator("#sheet-backdrop.open").waitFor({ state: "detached" });
+
   // 2. Click lower half (>= 50% height) of unarmed Gap -> opens sheet with "At end" prioritized/pre-focused
   await morningGap.click({ position: { x: morningBox.width / 2, y: morningBox.height * 0.75 } });
   await sheet.waitFor();
@@ -322,6 +332,11 @@ test("Place into this Gap sheet offers At start and At end actions and prioritiz
   await endBtn2.click();
   const req2 = await placeReq2;
   assert.deepEqual(req2.postDataJSON(), { id: "flex-1", start: "08:00" });
+
+  // The picker only takes focus when it is shown as a modal afresh, so the
+  // next Gap click has to wait for this one to close or the pre-focus
+  // assertions below race it.
+  await page.locator("#sheet-backdrop.open").waitFor({ state: "detached" });
 
   // 3. Lower half click on midnightGap (crosses midnight: 10:00 to 00:30, flex-1 duration 60m -> 23:30)
   const midnightBox = await midnightGap.boundingBox();
