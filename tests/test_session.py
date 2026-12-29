@@ -43,6 +43,7 @@ from tomorrow.session import (
     edit_draft,
     edit_flex,
     drop_flex,
+    FlexDoesNotFitError,
     insert_activity_template,
     load_session,
     suggest_activity,
@@ -812,6 +813,99 @@ def test_session_view_omits_undo_stacks_and_reports_flags(tmp_path: Path) -> Non
     assert view["weather_name"] is None
     assert view["weather_one_liner"] is None
     assert view["checklists"] == []
+    assert view["conflicts"] == []
+
+
+def test_session_view_reports_structured_conflicts_for_rail_items_only(
+    tmp_path: Path,
+) -> None:
+    """Overlap, out-of-bounds and doesn't-fit are structured with ids; an
+    unplaced Flex and an unfinished Draft are not conflicts at all (their
+    own column already says they need attention)."""
+
+    _write_defaults(tmp_path)
+    _write_session(
+        tmp_path,
+        {
+            "plan_date": "2026-08-11",
+            "bounds": {"wake": "06:30", "sleep": "23:00"},
+            "template_offer": "pending",
+            "drafts": [{"id": "draft-1", "name": "Call dentist"}],
+            "anchors": [
+                {"id": "gym", "name": "Gym", "start": "07:00", "duration_minutes": 60},
+                {"id": "call", "name": "Call", "start": "07:30", "duration_minutes": 30},
+                {"id": "late", "name": "Late film", "start": "22:30", "duration_minutes": 90},
+            ],
+            "flexes": [
+                {
+                    "id": "deep-work",
+                    "name": "Deep work",
+                    "start": "20:00",
+                    "duration_minutes": 300,
+                },
+                {"id": "sauna", "name": "Sauna", "duration_minutes": 30},
+            ],
+            "undo": {"past": [], "future": []},
+        },
+    )
+
+    view = session_view(tmp_path, output_dir=tmp_path / "Desktop", now=datetime(2026, 8, 10, 22, 0))
+
+    by_kind = {entry["kind"]: entry for entry in view["conflicts"]}
+    assert by_kind["anchor_overlap"]["item_ids"] == ["gym", "call"]
+    assert "Gym" in by_kind["anchor_overlap"]["message"]
+    assert by_kind["anchor_out_of_bounds"]["item_ids"] == ["late"]
+    assert "Late film" in by_kind["anchor_out_of_bounds"]["message"]
+    assert by_kind["flex_does_not_fit"]["item_ids"] == ["deep-work"]
+    assert "Deep work" in by_kind["flex_does_not_fit"]["message"]
+    assert {entry["kind"] for entry in view["conflicts"]} == {
+        "anchor_overlap",
+        "anchor_out_of_bounds",
+        "flex_does_not_fit",
+    }
+    assert all(
+        "sauna" not in entry["item_ids"] and "draft-1" not in entry["item_ids"]
+        for entry in view["conflicts"]
+    )
+
+
+def test_session_view_reports_every_blocker_as_a_structured_entry(
+    tmp_path: Path,
+) -> None:
+    """Unlike `conflicts` (rail-only, for the amber pre-Submit marks), every
+    blocker that can hold up Submit -- including an unfinished Draft and an
+    unplaced Flex -- comes back as a structured entry with ids, for the
+    lasting list shown after a blocked Submit."""
+
+    _write_defaults(tmp_path)
+    _write_session(
+        tmp_path,
+        {
+            "plan_date": "2026-08-11",
+            "bounds": {"wake": "06:30", "sleep": "23:00"},
+            "template_offer": "pending",
+            "drafts": [{"id": "draft-1", "name": "Call dentist"}],
+            "anchors": [
+                {"id": "gym", "name": "Gym", "start": "07:00", "duration_minutes": 60},
+                {"id": "call", "name": "Call", "start": "07:30", "duration_minutes": 30},
+            ],
+            "flexes": [{"id": "sauna", "name": "Sauna", "duration_minutes": 30}],
+            "undo": {"past": [], "future": []},
+        },
+    )
+
+    view = session_view(tmp_path, output_dir=tmp_path / "Desktop", now=datetime(2026, 8, 10, 22, 0))
+
+    by_kind = {entry["kind"]: entry for entry in view["blocker_entries"]}
+    assert by_kind["anchor_overlap"]["item_ids"] == ["gym", "call"]
+    assert by_kind["draft_unfinished"]["item_ids"] == ["draft-1"]
+    assert "Drop it" in by_kind["draft_unfinished"]["message"]
+    assert by_kind["flex_unplaced"]["item_ids"] == ["sauna"]
+    assert {entry["kind"] for entry in view["blocker_entries"]} == {
+        "anchor_overlap",
+        "draft_unfinished",
+        "flex_unplaced",
+    }
 
 
 def test_submit_of_blank_session_writes_plan_html(tmp_path: Path) -> None:
@@ -1533,7 +1627,7 @@ def test_wake_and_sleep_anchors_shift_independently_in_one_edit(tmp_path: Path) 
     assert wind_down["start"] == "22:45"
 
 
-def test_bounds_edit_repairs_every_offending_scheduled_item_against_final_pair(
+def test_bounds_edit_repairs_anchors_but_never_moves_a_placed_flex(
     tmp_path: Path,
 ) -> None:
     _write_defaults(tmp_path)
@@ -1557,15 +1651,15 @@ def test_bounds_edit_repairs_every_offending_scheduled_item_against_final_pair(
         tmp_path, output_dir=tmp_path / "Desktop",
         name="Early flex", duration_minutes=30, now=now
     )["flexes"][-1]["id"]
+    place_flex(
+        tmp_path, output_dir=tmp_path / "Desktop", item_id=early_flex, start="11:00", now=now
+    )
     late_flex = add_flex(
         tmp_path, output_dir=tmp_path / "Desktop",
-        name="Late flex", duration_minutes=60, now=now
+        name="Late flex", duration_minutes=30, now=now
     )["flexes"][-1]["id"]
     place_flex(
-        tmp_path, output_dir=tmp_path / "Desktop", item_id=early_flex, start="05:00", now=now
-    )
-    place_flex(
-        tmp_path, output_dir=tmp_path / "Desktop", item_id=late_flex, start="21:30", now=now
+        tmp_path, output_dir=tmp_path / "Desktop", item_id=late_flex, start="20:00", now=now
     )
     unplaced = add_flex(
         tmp_path, output_dir=tmp_path / "Desktop",
@@ -1579,7 +1673,8 @@ def test_bounds_edit_repairs_every_offending_scheduled_item_against_final_pair(
     assert next(item for item in view["anchors"] if item["id"] == early_anchor)["start"] == "07:00"
     assert next(item for item in view["anchors"] if item["name"] == "Inside")["start"] == "10:00"
     assert next(item for item in view["anchors"] if item["name"] == "Late anchor")["start"] == "20:00"
-    assert next(item for item in view["flexes"] if item["id"] == early_flex)["start"] == "07:00"
+    # Issue #179, Fit rule: changing day bounds never moves or unplaces a Flex.
+    assert next(item for item in view["flexes"] if item["id"] == early_flex)["start"] == "11:00"
     assert next(item for item in view["flexes"] if item["id"] == late_flex)["start"] == "20:00"
     assert next(item for item in view["flexes"] if item["id"] == unplaced)["start"] is None
 
@@ -1891,50 +1986,47 @@ def test_placing_flex_into_a_gap_flushes_and_clears_the_unplaced_blocker(
     assert view["blockers"] == []
 
 
-def test_placed_flex_that_does_not_fit_is_a_live_blocker(tmp_path: Path) -> None:
-    _write_defaults(tmp_path)
-    now = datetime(2026, 8, 10, 22, 0)
-    added = add_flex(tmp_path, output_dir=tmp_path / "Desktop", name="Deep work", duration_minutes=90, now=now)
-    item_id = added["flexes"][0]["id"]
-
-    view = place_flex(tmp_path, output_dir=tmp_path / "Desktop", item_id=item_id, start="22:00", now=now)
-    expected = finalize_plan(
-        bounds=DayBounds(wake="06:30", sleep="23:00"),
-        drafts=[],
-        anchors=[],
-        flexes=[
-            Flex(
-                name="Deep work",
-                duration=timedelta(minutes=90),
-                start=parse_clock("22:00"),
-            )
-        ],
-    )
-
-    assert view["blockers"] == [
-        describe_blocker(blocker) for blocker in expected.blockers
-    ]
-    assert view["blockers"]
-
-
-def test_changing_duration_flushes_and_can_clear_a_does_not_fit_blocker(
+def test_placing_a_flex_that_does_not_fit_is_refused_and_changes_nothing(
     tmp_path: Path,
 ) -> None:
     _write_defaults(tmp_path)
     now = datetime(2026, 8, 10, 22, 0)
     added = add_flex(tmp_path, output_dir=tmp_path / "Desktop", name="Deep work", duration_minutes=90, now=now)
     item_id = added["flexes"][0]["id"]
-    place_flex(tmp_path, output_dir=tmp_path / "Desktop", item_id=item_id, start="22:00", now=now)
+    before = json.loads((tmp_path / "data" / "session.json").read_text(encoding="utf-8"))
 
-    view = change_flex_duration(tmp_path, output_dir=tmp_path / "Desktop", item_id=item_id, duration_minutes=45, now=now)
+    with pytest.raises(FlexDoesNotFitError) as excinfo:
+        place_flex(tmp_path, output_dir=tmp_path / "Desktop", item_id=item_id, start="22:00", now=now)
+
+    assert str(excinfo.value) == "'Deep work' would run past sleep (23:00)."
+    assert excinfo.value.next_free_start == "06:30"
+    after = json.loads((tmp_path / "data" / "session.json").read_text(encoding="utf-8"))
+    assert after == before
+
+
+def test_changing_duration_is_refused_when_it_no_longer_fits(
+    tmp_path: Path,
+) -> None:
+    _write_defaults(tmp_path)
+    now = datetime(2026, 8, 10, 22, 0)
+    added = add_flex(tmp_path, output_dir=tmp_path / "Desktop", name="Deep work", duration_minutes=30, now=now)
+    item_id = added["flexes"][0]["id"]
+    place_flex(tmp_path, output_dir=tmp_path / "Desktop", item_id=item_id, start="22:00", now=now)
+    before = json.loads((tmp_path / "data" / "session.json").read_text(encoding="utf-8"))
+
+    with pytest.raises(FlexDoesNotFitError) as excinfo:
+        change_flex_duration(
+            tmp_path, output_dir=tmp_path / "Desktop", item_id=item_id, duration_minutes=90, now=now
+        )
+
+    assert str(excinfo.value) == "'Deep work' would run past sleep (23:00)."
+    assert excinfo.value.next_free_start == "06:30"
     document = json.loads(
         (tmp_path / "data" / "session.json").read_text(encoding="utf-8")
     )
-
-    assert document["flexes"][0]["duration_minutes"] == 45
+    assert document == before
+    assert document["flexes"][0]["duration_minutes"] == 30
     assert document["flexes"][0]["start"] == "22:00"
-    assert _without_kind(view["flexes"]) == document["flexes"]
-    assert view["blockers"] == []
 
 
 def test_changing_duration_unplaced_flex_leaves_it_unplaced(tmp_path: Path) -> None:
@@ -2434,6 +2526,28 @@ def test_promoting_a_draft_with_explicit_none_checklist_attaches_nothing(
     assert view["flexes"][0]["checklist"] is None
 
 
+def test_promoting_a_draft_with_typed_checklist_rows_keeps_them_as_literal_rows(
+    tmp_path: Path,
+) -> None:
+    _write_defaults(tmp_path)
+    now = datetime(2026, 8, 10, 22, 0)
+    added = add_draft(tmp_path, output_dir=tmp_path / "Desktop", name="Pack for trip", now=now)
+    draft_id = added["drafts"][0]["id"]
+
+    view = promote_draft(tmp_path, output_dir=tmp_path / "Desktop",
+        item_id=draft_id,
+        kind="flex",
+        duration_minutes=30,
+        checklist_items=["Passport", "Charger"],
+        now=now,
+    )
+
+    promoted = view["flexes"][0]
+    assert promoted["checklist"] is None
+    assert promoted["checklist_items"] == ["Passport", "Charger"]
+    assert promoted["checklist_kind"] == "literal"
+
+
 def test_promoting_a_draft_suggests_checklist_from_renamed_name(
     tmp_path: Path,
 ) -> None:
@@ -2594,6 +2708,27 @@ def test_template_offer_hides_while_the_session_has_items(
     assert view["template_offer"] == "pending"
     assert view["show_template_offer"] is False
     assert view["flexes"]
+    assert view["session_has_items"] is True
+
+
+def test_session_has_items_is_false_for_a_source_daily_flex(tmp_path: Path) -> None:
+    _write_defaults(tmp_path)
+    _write_session(
+        tmp_path,
+        {
+            "plan_date": "2026-08-11",
+            "bounds": {"wake": "06:30", "sleep": "23:00"},
+            "template_offer": "pending",
+            "drafts": [],
+            "anchors": [],
+            "flexes": [{"id": "f1", "name": "Morning Routine", "duration_minutes": 30, "start": None, "source": "daily"}],
+            "undo": {"past": [], "future": []},
+        },
+    )
+
+    view = session_view(tmp_path, output_dir=tmp_path / "Desktop", now=datetime(2026, 8, 10, 22, 0))
+
+    assert view["session_has_items"] is False
 
 
 def test_template_offer_hides_when_a_draft_remains(tmp_path: Path) -> None:
@@ -5310,7 +5445,7 @@ def test_demoted_flex_can_be_placed_into_the_remaining_gap(tmp_path: Path) -> No
     assert not any("Stretch" in blocker for blocker in placed["blockers"])
 
 
-def test_wake_repair_moves_collision_connected_anchor_and_flex_as_one_group(
+def test_wake_repair_shifts_anchor_but_leaves_clashing_flex_in_place(
     tmp_path: Path,
 ) -> None:
     _write_defaults(tmp_path)
@@ -5355,17 +5490,19 @@ def test_wake_repair_moves_collision_connected_anchor_and_flex_as_one_group(
     repaired_early = next(item for item in view["anchors"] if item["name"] == "Early")
     repaired_prep = next(item for item in view["flexes"] if item["name"] == "Prep")
     assert repaired_early["start"] == "09:00"
-    assert repaired_prep["start"] == "12:20"
+    # Issue #179, Fit rule: a placed Flex never moves just because an Anchor
+    # or day bounds changed, even when the shifted Anchor now clashes with it.
+    assert repaired_prep["start"] == "09:20"
     assert repaired_early["checklist_items"] == ["Keys"]
     assert repaired_prep["checklist_items"] == ["Bag"]
     assert next(item for item in view["anchors"] if item["name"] == "Later")["start"] == "15:00"
-    assert view["blockers"] == []
+    assert view["blockers"]
 
     fresh = session_view(tmp_path, output_dir=tmp_path / "Desktop", now=now)
-    assert next(item for item in fresh["flexes"] if item["name"] == "Prep")["start"] == "12:20"
+    assert next(item for item in fresh["flexes"] if item["name"] == "Prep")["start"] == "09:20"
 
 
-def test_sleep_repair_leaves_free_space_and_moves_connected_flex_group(
+def test_sleep_repair_shifts_anchor_but_leaves_clashing_flex_in_place(
     tmp_path: Path,
 ) -> None:
     _write_defaults(tmp_path)
@@ -5411,9 +5548,12 @@ def test_sleep_repair_leaves_free_space_and_moves_connected_flex_group(
     view = edit_bounds(tmp_path, output_dir=tmp_path / "Desktop", sleep="21:00", now=now)
 
     assert next(item for item in view["anchors"] if item["name"] == "Wind-down")["start"] == "20:45"
-    assert next(item for item in view["flexes"] if item["name"] == "Close-up")["start"] == "19:50"
+    # Issue #179, Fit rule: a placed Flex never moves just because an Anchor
+    # or day bounds changed, even when it now clashes with the shifted
+    # Anchor or runs past the new sleep.
+    assert next(item for item in view["flexes"] if item["name"] == "Close-up")["start"] == "20:50"
     assert next(item for item in view["flexes"] if item["name"] == "Reading")["start"] == "18:00"
-    assert view["blockers"] == []
+    assert view["blockers"]
 
 
 def test_overnight_bounds_repair_orders_after_midnight_and_is_one_undo_step(

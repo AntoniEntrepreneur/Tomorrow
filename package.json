@@ -10,7 +10,7 @@
   },
   "scripts": {
     "test": "npm run test:browser",
-    "test:browser": "node --test tests/browser/*.test.cjs",
+    "test:browser": "node --test --test-concurrency=4 tests/browser/*.test.cjs",
     "sandcastle": "npx tsx .sandcastle/main.mts",
     "postinstall": "patch-package"
   },

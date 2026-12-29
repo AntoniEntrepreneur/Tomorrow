@@ -48,7 +48,7 @@ test("Session interactions render wake-relative time, preserve checklist edits, 
 
   await page.goto(baseUrl);
   await page.getByText("Late work", { exact: true }).waitFor();
-  assert.equal(await page.locator('[data-id="anchor-2"] .time-tag').textContent(), "00:30 +1");
+  assert.match(await page.locator('[data-id="anchor-2"] .block-range').textContent(), /^00:30 \+1/);
   assert.equal(await page.locator("#sleep-cap").textContent(), "02:00 +1 sleep ↓");
 
   await page.locator('[data-id="anchor-1"]').click();

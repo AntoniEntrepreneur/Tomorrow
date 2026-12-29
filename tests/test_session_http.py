@@ -1,6 +1,9 @@
 from datetime import datetime
 from http.client import HTTPConnection
+from io import BytesIO
 from pathlib import Path
+from typing import Callable
+from urllib.request import Request
 import json
 import threading
 import time
@@ -10,12 +13,13 @@ import pytest
 from tomorrow.library import save_activity_template
 from tomorrow.session import (
     add_anchor,
+    add_draft,
     add_flex,
     add_todo,
     place_flex,
     session_view,
 )
-from tomorrow.session_http import bind_session_server
+from tomorrow.session_http import bind_session_server, default_opener
 
 
 def _write_defaults(repo_root: Path) -> None:
@@ -32,11 +36,17 @@ def _desktop_dir(tmp_path: Path) -> Path:
     return desktop
 
 
-def _start_server(tmp_path: Path, *, now: datetime | None = None):
+def _start_server(
+    tmp_path: Path,
+    *,
+    now: datetime | None = None,
+    opener: Callable[[Request], object] = default_opener,
+):
     server = bind_session_server(
         tmp_path,
         output_dir=_desktop_dir(tmp_path),
         now=now or datetime(2026, 8, 10, 22, 0),
+        opener=opener,
         port=0,
     )
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -441,7 +451,11 @@ def test_unplace_route_and_undo_redo_over_http(tmp_path: Path) -> None:
 
 def test_location_endpoint_persists_to_untracked_local_weather(tmp_path: Path) -> None:
     _write_defaults(tmp_path)
-    server, thread = _start_server(tmp_path)
+
+    def fake_opener(_request: Request) -> object:
+        return BytesIO(json.dumps({"address": {"city": "Warsaw"}}).encode("utf-8"))
+
+    server, thread = _start_server(tmp_path, opener=fake_opener)
     try:
         status, body = _http(
             server,
@@ -474,6 +488,45 @@ def test_static_clock_module_served_and_construction_shared_removed(tmp_path: Pa
 
         status_old, _ = _http(server, "GET", "/static/construction-shared.js")
         assert status_old == 404
+    finally:
+        _stop_server(server, thread)
+
+
+def test_static_rail_module_served(tmp_path: Path) -> None:
+    _write_defaults(tmp_path)
+    server, thread = _start_server(tmp_path)
+    try:
+        status, body = _http(server, "GET", "/static/rail.js")
+        assert status == 200
+        assert b"buildRailRows" in body
+    finally:
+        _stop_server(server, thread)
+
+
+def test_static_serves_shared_stylesheet_and_bundled_fonts(tmp_path: Path) -> None:
+    """The local server serves the shared stylesheet and bundled fonts, and the page asks for no external one."""
+
+    _write_defaults(tmp_path)
+    server, thread = _start_server(tmp_path)
+    try:
+        status, body = _http(server, "GET", "/static/shared.css")
+        assert status == 200
+        assert b"Instrument Serif" in body
+        assert b"fonts.googleapis.com" not in body
+        assert b"fonts.gstatic.com" not in body
+
+        status, body = _http(server, "GET", "/static/fonts/outfit-variable.woff2")
+        assert status == 200
+        assert body[:4] == b"wOF2"
+
+        status, _ = _http(server, "GET", "/static/fonts/does-not-exist.woff2")
+        assert status == 404
+
+        status, body = _http(server, "GET", "/")
+        assert status == 200
+        assert b"fonts.googleapis.com" not in body
+        assert b"fonts.gstatic.com" not in body
+        assert b'href="/static/shared.css"' in body
     finally:
         _stop_server(server, thread)
 
@@ -611,3 +664,263 @@ def test_session_http_library_and_suggest_endpoints_consume_public_library(
 
 
 
+
+
+def test_place_refusal_over_http_reports_reason_and_next_free_start(tmp_path: Path) -> None:
+    """Issue #179: /api/place refuses a Flex past sleep with the reason and the
+    next free start, and leaves the Session and its Undo history untouched."""
+    _write_defaults(tmp_path)
+    now = datetime(2026, 8, 10, 22, 0)
+    view = add_flex(
+        tmp_path, output_dir=_desktop_dir(tmp_path), name="Deep work", duration_minutes=90, now=now
+    )
+    item_id = view["flexes"][0]["id"]
+    before = session_view(tmp_path, output_dir=_desktop_dir(tmp_path), now=now)
+
+    server, thread = _start_server(tmp_path, now=now)
+    try:
+        status, body = _http(
+            server, "POST", "/api/place", payload={"id": item_id, "start": "22:00"}
+        )
+        assert status == 400
+        assert body["error"] == "'Deep work' would run past sleep (23:00)."
+        assert body["next_free_start"] == "06:30"
+
+        status, after = _http(server, "GET", "/api/session")
+        assert status == 200
+        assert after["flexes"] == before["flexes"]
+        assert after["can_undo"] == before["can_undo"]
+    finally:
+        _stop_server(server, thread)
+
+
+def test_change_duration_refusal_over_http_reports_reason_and_next_free_start(
+    tmp_path: Path,
+) -> None:
+    """Issue #179: /api/change-duration refuses a resize that no longer fits
+    and leaves the placed Flex at its old duration and start."""
+    _write_defaults(tmp_path)
+    now = datetime(2026, 8, 10, 22, 0)
+    view = add_flex(
+        tmp_path, output_dir=_desktop_dir(tmp_path), name="Deep work", duration_minutes=30, now=now
+    )
+    item_id = view["flexes"][0]["id"]
+    place_flex(tmp_path, output_dir=_desktop_dir(tmp_path), item_id=item_id, start="22:00", now=now)
+
+    server, thread = _start_server(tmp_path, now=now)
+    try:
+        status, body = _http(
+            server,
+            "POST",
+            "/api/change-duration",
+            payload={"id": item_id, "duration_minutes": 90},
+        )
+        assert status == 400
+        assert body["error"] == "'Deep work' would run past sleep (23:00)."
+        assert body["next_free_start"] == "06:30"
+
+        status, after = _http(server, "GET", "/api/session")
+        assert status == 200
+        placed = next(f for f in after["flexes"] if f["id"] == item_id)
+        assert placed["duration_minutes"] == 30
+        assert placed["start"] == "22:00"
+    finally:
+        _stop_server(server, thread)
+
+
+def test_edit_flex_refusal_over_http_leaves_rename_undone(tmp_path: Path) -> None:
+    """A refused resize/move leaves the whole request undone, including a
+    rename bundled into the same edit -- renaming alone is always allowed,
+    but it must not slip through on the back of a refused move."""
+    _write_defaults(tmp_path)
+    now = datetime(2026, 8, 10, 22, 0)
+    add_anchor(
+        tmp_path,
+        output_dir=_desktop_dir(tmp_path),
+        name="Lunch",
+        start="12:00",
+        duration_minutes=60,
+        now=now,
+    )
+    flex_view = add_flex(
+        tmp_path, output_dir=_desktop_dir(tmp_path), name="Read", duration_minutes=30, now=now
+    )
+    item_id = flex_view["flexes"][0]["id"]
+    place_flex(tmp_path, output_dir=_desktop_dir(tmp_path), item_id=item_id, start="08:00", now=now)
+
+    server, thread = _start_server(tmp_path, now=now)
+    try:
+        status, body = _http(
+            server,
+            "POST",
+            "/api/edit",
+            payload={
+                "kind": "flex",
+                "id": item_id,
+                "name": "Reading time",
+                "start": "12:30",
+            },
+        )
+        assert status == 400
+        assert "Lunch" in body["error"]
+        assert body["next_free_start"] is not None
+
+        status, after = _http(server, "GET", "/api/session")
+        assert status == 200
+        unchanged = next(f for f in after["flexes"] if f["id"] == item_id)
+        assert unchanged["name"] == "Read"
+        assert unchanged["start"] == "08:00"
+    finally:
+        _stop_server(server, thread)
+
+
+def test_edit_flex_rename_and_checklist_allowed_while_clashing(tmp_path: Path) -> None:
+    """Issue #179, user story 11: renaming or editing the Checklist of an
+    already-clashing Flex is still allowed over the edit route."""
+    _write_defaults(tmp_path)
+    now = datetime(2026, 8, 10, 22, 0)
+    flex_view = add_flex(
+        tmp_path, output_dir=_desktop_dir(tmp_path), name="Read", duration_minutes=60, now=now
+    )
+    item_id = flex_view["flexes"][0]["id"]
+    place_flex(tmp_path, output_dir=_desktop_dir(tmp_path), item_id=item_id, start="07:45", now=now)
+    # Added after placement: Anchors are never refused, so adding one into an
+    # already-placed Flex's spot is allowed -- it only marks the clash.
+    add_anchor(
+        tmp_path,
+        output_dir=_desktop_dir(tmp_path),
+        name="Standup",
+        start="08:00",
+        duration_minutes=30,
+        now=now,
+    )
+
+    server, thread = _start_server(tmp_path, now=now)
+    try:
+        status, body = _http(
+            server,
+            "POST",
+            "/api/edit",
+            payload={
+                "kind": "flex",
+                "id": item_id,
+                "name": "Reading time",
+                "checklist_items": ["Book"],
+            },
+        )
+        assert status == 200
+        renamed = next(f for f in body["flexes"] if f["id"] == item_id)
+        assert renamed["name"] == "Reading time"
+        assert renamed["start"] == "07:45"
+        assert renamed["checklist_items"] == ["Book"]
+    finally:
+        _stop_server(server, thread)
+
+
+def test_edit_flex_rename_with_unchanged_duration_allowed_while_clashing(
+    tmp_path: Path,
+) -> None:
+    """Issue #179: the page sends the unchanged duration with every Flex edit,
+    so a rename that moves and resizes nothing must still be allowed even when
+    the Flex already clashes."""
+    _write_defaults(tmp_path)
+    now = datetime(2026, 8, 10, 22, 0)
+    flex_view = add_flex(
+        tmp_path, output_dir=_desktop_dir(tmp_path), name="Read", duration_minutes=60, now=now
+    )
+    item_id = flex_view["flexes"][0]["id"]
+    place_flex(tmp_path, output_dir=_desktop_dir(tmp_path), item_id=item_id, start="07:45", now=now)
+    add_anchor(
+        tmp_path,
+        output_dir=_desktop_dir(tmp_path),
+        name="Standup",
+        start="08:00",
+        duration_minutes=30,
+        now=now,
+    )
+
+    server, thread = _start_server(tmp_path, now=now)
+    try:
+        status, body = _http(
+            server,
+            "POST",
+            "/api/edit",
+            payload={
+                "kind": "flex",
+                "id": item_id,
+                "name": "Reading time",
+                "duration_minutes": 60,
+            },
+        )
+        assert status == 200
+        renamed = next(f for f in body["flexes"] if f["id"] == item_id)
+        assert renamed["name"] == "Reading time"
+        assert renamed["start"] == "07:45"
+    finally:
+        _stop_server(server, thread)
+
+
+def test_convert_todo_to_flex_refusal_over_http(tmp_path: Path) -> None:
+    """Issue #179: converting a To-do into a Flex that does not fit is refused,
+    and the To-do stays a To-do."""
+    _write_defaults(tmp_path)
+    now = datetime(2026, 8, 10, 22, 0)
+    view = add_todo(tmp_path, output_dir=_desktop_dir(tmp_path), name="Pack bag", now=now)
+    todo_id = view["todos"][0]["id"]
+
+    server, thread = _start_server(tmp_path, now=now)
+    try:
+        status, body = _http(
+            server,
+            "POST",
+            "/api/edit",
+            payload={
+                "kind": "flex",
+                "id": todo_id,
+                "start": "22:30",
+                "duration_minutes": 90,
+            },
+        )
+        assert status == 400
+        assert body["error"] == "'Pack bag' would run past sleep (23:00)."
+        assert body["next_free_start"] == "06:30"
+
+        status, after = _http(server, "GET", "/api/session")
+        assert status == 200
+        assert after["todos"][0]["id"] == todo_id
+        assert after["flexes"] == []
+    finally:
+        _stop_server(server, thread)
+
+
+def test_promote_draft_to_flex_refusal_over_http(tmp_path: Path) -> None:
+    """Issue #179: promoting a Draft to a Flex that does not fit is refused,
+    and the Draft stays a Draft."""
+    _write_defaults(tmp_path)
+    now = datetime(2026, 8, 10, 22, 0)
+    view = add_draft(tmp_path, output_dir=_desktop_dir(tmp_path), name="Deep work", now=now)
+    draft_id = view["drafts"][0]["id"]
+
+    server, thread = _start_server(tmp_path, now=now)
+    try:
+        status, body = _http(
+            server,
+            "POST",
+            "/api/promote",
+            payload={
+                "id": draft_id,
+                "kind": "flex",
+                "duration_minutes": 90,
+                "start": "22:00",
+            },
+        )
+        assert status == 400
+        assert body["error"] == "'Deep work' would run past sleep (23:00)."
+        assert body["next_free_start"] == "06:30"
+
+        status, after = _http(server, "GET", "/api/session")
+        assert status == 200
+        assert len(after["drafts"]) == 1
+        assert after["flexes"] == []
+    finally:
+        _stop_server(server, thread)

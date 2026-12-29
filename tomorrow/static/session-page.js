@@ -1,7 +1,8 @@
 
 import { request, state } from "./session-state.js";
 import { fetchActivitySuggestion } from "./session-state.js";
-import { clockLabel, endClock, fmtDur, isNextDay, toClock, toMin, toWakeMin } from "./clock.js";
+import { clockLabel, endClock, fmtDur, toClock, toMin, toWakeMin } from "./clock.js";
+import { buildRailRows, computeRowHeights, computeHourTicks } from "./rail.js";
 
 const TIMING_FIELDS = ["start", "duration_minutes", "end"];
 const SUGGESTIBLE_FIELDS = ["checklist", "checklist_items", ...TIMING_FIELDS];
@@ -48,6 +49,204 @@ function restoreAutofilled(form, fieldNames) {
     field.value = field.dataset.original;
     delete field.dataset.original;
   });
+}
+
+// Unsaved input (user stories 14-17): form input the planner has not saved,
+// kept in memory for as long as the page lives and keyed by what reopening
+// its form needs -- an existing item by its id, an item that does not exist
+// yet by the type of its form, a day bound by which end it is. Item ids are
+// unique across kinds and survive a type conversion, so no conversion can
+// orphan a record. Nothing here is sent to the server or survives a reload.
+
+// Key the record of an item that already exists in the Session.
+function unsavedItemKey(id) {
+  return "item:" + id;
+}
+
+// Key the record of a form that would add a new item of this kind.
+function unsavedNewKey(kind) {
+  return "new:" + kind;
+}
+
+// Key the record of the wake or sleep day-bound form.
+function unsavedBoundKey(which) {
+  return "bounds:" + which;
+}
+
+// Read every named field of a form into a plain name-to-value object.
+function formSnapshot(form) {
+  const values = {};
+  for (const field of form.elements) {
+    if (!field.name) continue;
+    values[field.name] = field.value;
+  }
+  return values;
+}
+
+// Compare two snapshots, counting a missing field as an empty one.
+function snapshotsEqual(a, b) {
+  const names = new Set([...Object.keys(a), ...Object.keys(b)]);
+  for (const name of names) {
+    if ((a[name] || "") !== (b[name] || "")) return false;
+  }
+  return true;
+}
+
+// Write a snapshot back into a form, telling the page each field changed.
+function applySnapshot(form, values) {
+  Object.keys(values).forEach(name => {
+    const field = form.elements[name];
+    if (!field) return;
+    field.value = values[name];
+    // The Name field alone triggers an Activity Template lookup on "input"
+    // (suggestFromName), which can overwrite an unrelated field such as
+    // Checklist once it resolves. Restoring a kept snapshot is not the user
+    // retyping the name, so that lookup must not fire a second time here.
+    if (name !== "name") field.dispatchEvent(new Event("input", { bubbles: true }));
+    field.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+}
+
+// Record whichever form is open in #sheet (if any opted in with
+// registerUnsavedForm) as unsaved if it differs from the values it opened
+// with -- or clear a stale record if the user has typed their way back to
+// those values.
+function captureUnsavedFromOpenForm() {
+  const form = document.querySelector("#sheet form[data-unsaved-key]");
+  if (!form) return;
+  const key = form.dataset.unsavedKey;
+  const pristine = JSON.parse(form.dataset.unsavedPristine || "{}");
+  const current = formSnapshot(form);
+  if (snapshotsEqual(pristine, current)) delete state.unsaved[key];
+  else state.unsaved[key] = current;
+  refreshUnsavedMarks();
+}
+
+// Redraw the "unsaved" marks on the rail, tray, Drafts and To-dos. Closing a
+// form never mutates Session data, so nothing else would trigger the
+// re-render a change to state.unsaved needs.
+function refreshUnsavedMarks() {
+  if (!state.current) return;
+  renderRail(state.current);
+  renderTray(state.current);
+  renderDrafts(state.current);
+  renderTodos(state.current);
+}
+
+// Take over a form once it has rendered its default or original values:
+// restore a kept snapshot over them (marking restored fields touched, so
+// autofill never overwrites what the user typed), and record the pristine
+// snapshot that detects a real change when this form next closes.
+function registerUnsavedForm(form, key) {
+  form.dataset.unsavedKey = key;
+  form.dataset.unsavedPristine = JSON.stringify(formSnapshot(form));
+  const saved = state.unsaved[key];
+  if (!saved) return;
+  applySnapshot(form, saved);
+  Object.keys(saved).forEach(name => {
+    if (form.elements[name]) form.elements[name].dataset.touched = "1";
+  });
+  const banner = document.createElement("div");
+  banner.className = "unsaved-banner";
+  banner.innerHTML = '<span>Unsaved changes</span>' +
+    '<button type="button" class="ghost" data-discard-unsaved>Discard</button>';
+  form.insertBefore(banner, form.firstChild);
+}
+
+// Throw away a form's kept input and put the values it opened with back.
+function discardUnsavedForm(form) {
+  const key = form.dataset.unsavedKey;
+  if (key) delete state.unsaved[key];
+  const pristine = JSON.parse(form.dataset.unsavedPristine || "{}");
+  applySnapshot(form, pristine);
+  Object.keys(pristine).forEach(name => {
+    if (form.elements[name]) delete form.elements[name].dataset.touched;
+  });
+  removeUnsavedBanner(form);
+  refreshUnsavedMarks();
+}
+
+// Drop the "Unsaved changes" note, which a form keeps only while a record of
+// its own is waiting to be saved or discarded.
+function removeUnsavedBanner(form) {
+  const banner = form.querySelector(".unsaved-banner");
+  if (banner) banner.remove();
+}
+
+// Forget one record, and let a form still showing those values know they
+// count as saved, so closing it does not record them as unsaved again.
+function clearUnsavedRecord(key) {
+  delete state.unsaved[key];
+  const form = document.querySelector("#sheet form[data-unsaved-key]");
+  if (!form || form.dataset.unsavedKey !== key) return;
+  form.dataset.unsavedPristine = JSON.stringify(formSnapshot(form));
+  removeUnsavedBanner(form);
+}
+
+// Report whether an item in the Session has input waiting to be saved.
+function hasUnsavedItem(id) {
+  return Boolean(state.unsaved[unsavedItemKey(id)]);
+}
+
+// The mark an item carries wherever it is drawn while its input is unsaved.
+function unsavedTagHtml() {
+  return '<span class="unsaved-tag">✎ Unsaved</span>';
+}
+
+// Forget the records of items this Session no longer holds: an item removed
+// by Undo, Redo, Reset or Drop never keeps its unsaved input. Keys for items
+// that do not exist yet are left alone -- they belong to an add form, and
+// are cleared on that form's own successful add instead.
+function pruneUnsavedForMissingItems(session) {
+  const liveIds = new Set([
+    ...(session.anchors || []).map(item => item.id),
+    ...(session.flexes || []).map(item => item.id),
+    ...(session.drafts || []).map(item => item.id),
+    ...(session.todos || []).map(item => item.id)
+  ]);
+  Object.keys(state.unsaved).forEach(key => {
+    if (key.startsWith("item:") && !liveIds.has(key.slice("item:".length))) {
+      delete state.unsaved[key];
+    }
+  });
+}
+
+// Open the form a kept-unsaved key names, so that Submit can send the
+// planner to it (user story 17). Reports false when there is no such form
+// left to open, so that an unreachable record cannot block Submit for good.
+function openUnsavedForm(key) {
+  const separator = key.indexOf(":");
+  const route = key.slice(0, separator);
+  const value = key.slice(separator + 1);
+  if (route === "bounds") {
+    sheetEditBound(value);
+    return true;
+  }
+  if (route === "new") {
+    const addForms = {
+      anchor: sheetAddAnchor,
+      flex: sheetAddFlex,
+      draft: sheetAddDraft,
+      todo: sheetAddTodo
+    };
+    if (!addForms[value]) return false;
+    addForms[value]();
+    return true;
+  }
+  const itemForms = [
+    [findAnchor, sheetEditAnchor],
+    [findFlex, sheetEditFlex],
+    [findDraft, sheetPromote],
+    [findTodo, sheetEditTodo]
+  ];
+  for (const [find, openForm] of itemForms) {
+    const item = find(value);
+    if (item) {
+      openForm(item);
+      return true;
+    }
+  }
+  return false;
 }
 
 
@@ -105,7 +304,8 @@ function restoreAutofilled(form, fieldNames) {
       return entry ? (entry.items || []) : [];
     }
 
-    function checklistField(selectedId, selectedItems) {
+    function checklistField(selectedId, selectedItems, oneTimeRowsAllowed) {
+      const allowRows = oneTimeRowsAllowed !== false;
       const selected = selectedId || "";
       // A reference item carries no `checklist_items` of its own; its rows
       // editor is prefilled from the referenced Checklist's current rows so
@@ -120,9 +320,12 @@ function restoreAutofilled(form, fieldNames) {
         (entry.id === selected ? " selected" : "") + ">" +
         esc(entry.name) + "</option>"
       ).join("");
-      return '<label>Checklist <select name="checklist" data-checklist-select="1"' +
+      const select = '<label>Checklist <select name="checklist" data-checklist-select="1"' +
         (selected || rows ? ' data-touched="1"' : "") + ">" +
-        '<option value="">None</option>' + options + "</select></label>" +
+        '<option value="">None</option>' + options + "</select></label>";
+      if (!allowRows) return select;
+      // Reusable objects (Day Template entries) never carry one-time rows.
+      return select +
         '<label>One-time rows (one per line)<textarea name="checklist_items"' +
         (rows ? ' data-touched="1"' : "") + '>' + esc(rows) + "</textarea></label>";
     }
@@ -166,14 +369,66 @@ function restoreAutofilled(form, fieldNames) {
       applyActivitySuggestion(form, suggestion);
     }
 
-    function heightPx(durationMin, total, floor) {
-      return Math.max(floor, Math.round((durationMin / Math.max(total, 1)) * 520));
+    // The rail's available height is whatever the centre column leaves once
+    // its other children (the heading, + Anchor, wake/sleep caps, the
+    // Day Template editor/offer when shown) take their share. Below 1080px
+    // the centre column has no fixed height of its own -- it grows with the
+    // page, which would make this circular -- so there a fixed budget
+    // stands in, as in the #175 prototype's own narrow-window fallback.
+    const RAIL_NARROW_HEIGHT_PX = 640;
+    // An element's height with its own margins, which the rail cannot use.
+    function outerHeightPx(el) {
+      const style = getComputedStyle(el);
+      return el.offsetHeight + parseFloat(style.marginTop || 0) + parseFloat(style.marginBottom || 0);
+    }
+    // Pixels the rail can share out, measured from the centre column.
+    function railAvailableHeightPx() {
+      if (window.innerWidth < 1080) return RAIL_NARROW_HEIGHT_PX;
+      const area = document.querySelector(".area-centre");
+      const rail = document.getElementById("rail");
+      if (!area || !rail) return RAIL_NARROW_HEIGHT_PX;
+      let used = 0;
+      for (const child of area.children) {
+        // A hidden sibling (the Day Template editor and offer, most of the
+        // time) still has margins, and they take no space from the rail.
+        if (child !== rail && child.offsetHeight > 0) used += outerHeightPx(child);
+      }
+      // The rail's own margin takes space from the same budget too.
+      const railStyle = getComputedStyle(rail);
+      used += parseFloat(railStyle.marginTop || 0) + parseFloat(railStyle.marginBottom || 0);
+      return Math.max(0, area.clientHeight - used);
     }
 
+    // Short rail labels for each conflict kind session_view reports (see
+    // tomorrow/session.py's `_rail_conflicts`); the full sentence from
+    // `message` is kept too, as a tooltip, so the mark is explained in
+    // words as well as color without crowding the block.
+    const CONFLICT_LABELS = {
+      anchor_overlap: "Overlap",
+      anchor_out_of_bounds: "Outside day bounds",
+      flex_does_not_fit: "Doesn't fit"
+    };
+
+    function conflictsByItemId(session) {
+      const map = {};
+      (session.conflicts || []).forEach(entry => {
+        (entry.item_ids || []).forEach(id => {
+          (map[id] = map[id] || []).push(entry);
+        });
+      });
+      return map;
+    }
+
+    // Row-building itself (gaps, overlap clustering into lanes, sizing) is
+    // the pure rail.js module (issue #185); this just shapes the Session's
+    // Anchors/Flex into the flat occupied-item list that module expects.
     function railRows(session) {
-      const wakeClock = session.bounds.wake;
-      const sleep = toWakeMin(session.bounds.sleep, wakeClock);
-      const occupied = (session.anchors || []).map(item => ({
+      const conflicts = conflictsByItemId(session);
+      const tagConflicts = item => {
+        item.conflicts = conflicts[item.id] || [];
+        return item;
+      };
+      const occupied = (session.anchors || []).map(item => tagConflicts({
         kind: "anchor",
         id: item.id,
         name: item.name,
@@ -182,7 +437,7 @@ function restoreAutofilled(form, fieldNames) {
         end: endClock(item.start, item.duration_minutes),
         checklist: item.checklist,
         source: item.source
-      })).concat((session.flexes || []).filter(item => item.start).map(item => ({
+      })).concat((session.flexes || []).filter(item => item.start).map(item => tagConflicts({
         kind: "flex",
         id: item.id,
         name: item.name,
@@ -191,68 +446,50 @@ function restoreAutofilled(form, fieldNames) {
         end: endClock(item.start, item.duration_minutes),
         checklist: item.checklist,
         source: item.source
-      }))).sort((a, b) => toWakeMin(a.start, wakeClock) - toWakeMin(b.start, wakeClock));
-      const rows = [];
-      let cursor = 0;
-      for (const item of occupied) {
-        const start = toWakeMin(item.start, wakeClock);
-        if (start > cursor) {
-          rows.push({
-            kind: "gap",
-            start: toClock(toMin(wakeClock) + cursor),
-            end: item.start,
-            durationMin: start - cursor
-          });
-        }
-        rows.push(item);
-        cursor = Math.max(cursor, toWakeMin(item.end, wakeClock));
-      }
-      if (sleep > cursor) {
-        rows.push({
-          kind: "gap",
-          start: toClock(toMin(wakeClock) + cursor),
-          end: session.bounds.sleep,
-          durationMin: sleep - cursor
-        });
-      }
-      return rows;
+      })));
+      return buildRailRows(occupied, session.bounds);
     }
 
     function sessionUndoBlocked() {
       return state.sheetKind === "edit";
     }
 
-    const BLOCKER_FLASH_MS = 5000;
-    let blockerFlashTimer = null;
-
-    function blockersEl() {
-      return document.getElementById("blockers");
+    // Brings a blocker's item into view and into focus, wherever it is drawn:
+    // the rail, the unplaced-Flex tray and the Drafts list all tag the item
+    // with `data-blocker-item`, so an open form's `data-id` cannot shadow it.
+    function focusBlockedItem(itemId) {
+      const el = document.querySelector('[data-blocker-item="' + CSS.escape(itemId) + '"]');
+      if (!el) return;
+      el.scrollIntoView({ block: "center" });
+      el.focus();
     }
 
-    function hideBlockers() {
-      if (blockerFlashTimer) {
-        clearTimeout(blockerFlashTimer);
-        blockerFlashTimer = null;
-      }
-      const el = blockersEl();
-      el.textContent = "";
-      el.hidden = true;
+    // One entry of the list: a button that goes to its item, or plain text
+    // for a page-level problem (no item_ids) with nothing to go to.
+    function blockerEntryHtml(entry) {
+      const itemId = (entry.item_ids || [])[0];
+      const body = esc(entry.message);
+      if (!itemId) return '<li><span class="blocker-entry">' + body + "</span></li>";
+      return '<li><button type="button" class="blocker-entry" data-focus-item="' +
+        esc(itemId) + '">' + body + "</button></li>";
     }
 
-    function flashBlockers(blockers) {
-      if (!blockers.length) return;
-      hideBlockers();
-      const el = blockersEl();
-      el.textContent = blockers.join(" ");
-      el.hidden = false;
-      blockerFlashTimer = setTimeout(hideBlockers, BLOCKER_FLASH_MS);
+    // The lasting list shown under Submit (user stories 22-25, 29): nothing
+    // before the first Submit attempt, titled with the number left, each
+    // entry linking to its item, and gone once nothing is left.
+    function renderBlockers(session) {
+      const entries = isBlocked(session) ? session.blocker_entries : [];
+      document.getElementById("blockers").hidden = !entries.length;
+      document.getElementById("blockers-list").innerHTML = entries.map(blockerEntryHtml).join("");
+      if (!entries.length) return;
+      document.getElementById("blockers-title").textContent =
+        entries.length === 1 ? "1 thing left to resolve" : entries.length + " things left to resolve";
     }
 
-    // A showing caption describes the Submit attempt that raised it. Once the
-    // Session moves on, it is stale — drop it rather than let it run its 5s out.
-    function dropStaleBlockers(blockers) {
-      const el = blockersEl();
-      if (!el.hidden && el.textContent !== blockers.join(" ")) hideBlockers();
+    // Whether the page is in its post-Submit state: Submit was pressed and
+    // something still blocks it, so conflicts show red rather than amber.
+    function isBlocked(session) {
+      return state.submitAttempted && (session.blocker_entries || []).length > 0;
     }
 
     const TOAST_TIMEOUT_MS = 3000;
@@ -266,8 +503,23 @@ function restoreAutofilled(form, fieldNames) {
       const el = document.getElementById("toast");
       if (el) {
         el.hidden = true;
-        el.textContent = "";
+        const messageEl = el.querySelector(".toast-message");
+        if (messageEl) messageEl.textContent = "";
+        else el.textContent = "";
+        const actionEl = el.querySelector(".toast-action");
+        if (actionEl) {
+          actionEl.hidden = true;
+          actionEl.textContent = "";
+          actionEl.onclick = null;
+        }
       }
+    }
+
+    // Says something to a screen reader that the page shows no other way.
+    function announce(message) {
+      const el = document.getElementById("announcer");
+      if (!el) return;
+      el.textContent = message;
     }
 
     function getToastEl() {
@@ -279,18 +531,47 @@ function restoreAutofilled(form, fieldNames) {
         el.setAttribute("role", "status");
         el.setAttribute("aria-live", "polite");
         el.hidden = true;
+        el.innerHTML = '<span class="toast-message"></span><button type="button" class="toast-action" hidden></button>';
         el.addEventListener("click", hideToast);
         document.body.appendChild(el);
       }
       return el;
     }
 
-    function showToast(message) {
+    function showToast(message, action = null, timeoutMs = TOAST_TIMEOUT_MS) {
       hideToast();
       const el = getToastEl();
-      el.textContent = message;
+      const messageEl = el.querySelector(".toast-message");
+      if (messageEl) messageEl.textContent = message;
+      else el.textContent = message;
+      const actionEl = el.querySelector(".toast-action");
+      if (actionEl) {
+        if (action) {
+          actionEl.textContent = action.label;
+          actionEl.hidden = false;
+          actionEl.onclick = event => {
+            event.stopPropagation();
+            hideToast();
+            action.onClick();
+          };
+        } else {
+          actionEl.hidden = true;
+          actionEl.textContent = "";
+          actionEl.onclick = null;
+        }
+      }
       el.hidden = false;
-      toastTimer = setTimeout(hideToast, TOAST_TIMEOUT_MS);
+      toastTimer = setTimeout(hideToast, timeoutMs);
+    }
+
+    const UNDO_TOAST_TIMEOUT_MS = 6000;
+
+    function showUndoToast(message) {
+      showToast(message, { label: "Undo", onClick: () => mutate("/api/undo", {}) }, UNDO_TOAST_TIMEOUT_MS);
+    }
+
+    function showDropToast(item, fallbackName) {
+      showUndoToast(`Dropped “${item ? item.name : fallbackName}”`);
     }
 
     function setChromeEnabled() {
@@ -300,65 +581,241 @@ function restoreAutofilled(form, fieldNames) {
       document.getElementById("redo").disabled = blocked || !state.current.can_redo;
     }
 
+    let pendingRetry = null;
+    let sessionClosed = false;
+    let libraryPickerOpener = null;
+
+    function hideServerDown() {
+      pendingRetry = null;
+      const el = document.getElementById("server-down");
+      if (el) el.hidden = true;
+    }
+
+    function showServerDown(retry) {
+      pendingRetry = retry;
+      const el = document.getElementById("server-down");
+      if (el) el.hidden = false;
+    }
+
+    // The one path every request goes through for a network failure: shows the
+    // lasting "server isn't running" message with `retry` wired to Retry, and
+    // returns null instead of a response so the caller's input is left intact.
+    async function fetchOrServerDown(path, options, retry) {
+      let response;
+      try {
+        response = await request(path, options);
+      } catch (networkError) {
+        showServerDown(retry);
+        return null;
+      }
+      hideServerDown();
+      return response;
+    }
+
+    function enterClosingState() {
+      sessionClosed = true;
+      hideServerDown();
+      const message = document.getElementById("closing-state-message");
+      if (message) {
+        const label = (state.current && state.current.plan_date_label) || "tomorrow";
+        message.textContent = `The Plan for ${label} is written.`;
+      }
+      const el = document.getElementById("closing-state");
+      if (el) el.hidden = false;
+    }
+
+    // Inline style for a block: a lone item takes its whole row, an item
+    // sharing a row is placed absolutely in its own column at its own
+    // time-proportional top and height (issue #185, story 4).
+    function blockStyle(heightPx, posStyle) {
+      if (!posStyle) return "min-height:" + heightPx + "px";
+      return "position:absolute;top:" + posStyle.top + "px;left:" + posStyle.leftPct +
+        "%;width:calc(" + posStyle.widthPct + "% - 0.3rem);height:" + heightPx + "px";
+    }
+
+    // Lays out one cluster row's items, drawing each with `renderItem(item,
+    // heightPx, posStyle)`: a lone item fills the row, items that overlap
+    // share it side by side, each sized and placed by its own time.
+    function renderClusterRow(row, heightPx, renderItem) {
+      if (row.items.length <= 1) return renderItem(row.items[0], heightPx, null);
+      const widthPct = 100 / row.items.length;
+      return '<div class="cluster-row" style="min-height:' + heightPx + 'px">' +
+        row.items.map((item, columnIndex) => renderItem(
+          item,
+          heightPx * item.durationMin / row.durationMin,
+          {
+            top: heightPx * (item.startMin - row.startMin) / row.durationMin,
+            leftPct: columnIndex * widthPct,
+            widthPct: widthPct
+          }
+        )).join("") +
+        "</div>";
+    }
+
+    // Renders one occupied item's block, conflict marks and all.
+    function renderBlock(item, wakeClock, blocked, heightPx, posStyle) {
+      const startLabel = clockLabel(item.start, wakeClock);
+      const endLabel = item.end ? clockLabel(item.end, wakeClock) : item.end;
+      const checklistLabel = checklistName(item.checklist);
+      const icloudTag = item.source === "icloud" ? '<span class="icloud-tag">📅 iCloud</span>' : "";
+      const dailyTag = item.source === "daily" ? '<span class="daily-tag">🔁 daily</span>' : "";
+      const conflicts = item.conflicts || [];
+      const conflictClass = conflicts.length ? " conflict" + (blocked ? " blocked" : "") : "";
+      const beyondClass = item.beyond ? " beyond-rail" : "";
+      const unsaved = hasUnsavedItem(item.id);
+      const unsavedClass = unsaved ? " has-unsaved" : "";
+      const unsavedTag = unsaved ? unsavedTagHtml() : "";
+      const conflictLabel = conflicts.length
+        ? '<div class="conflict-label' + (blocked ? " blocked" : "") + '" title="' +
+          esc(conflicts.map(entry => entry.message).join(" ")) + '">⚠ ' +
+          esc(conflicts.map(entry => CONFLICT_LABELS[entry.kind] || "Conflict").join(", ")) +
+          "</div>"
+        : "";
+      const style = blockStyle(heightPx, posStyle);
+      return '<button type="button" class="block ' + item.kind + conflictClass + beyondClass + unsavedClass +
+        '" data-kind="' + item.kind + '" data-id="' + esc(item.id) +
+        '" data-blocker-item="' + esc(item.id) + '" style="' + style + '">' +
+        '<div class="block-title">' + esc(item.name) + icloudTag + dailyTag + unsavedTag + "</div>" +
+        (checklistLabel ? '<div class="block-checklist">' + esc(checklistLabel) + "</div>" : "") +
+        conflictLabel +
+        '<div class="block-range">' + esc(startLabel) + "–" + esc(endLabel) +
+        " · " + esc(fmtDur(item.durationMin)) + "</div></button>";
+    }
+
+    // One tick per hour in the gutter, instead of a time label on every row
+    // (issue #185, story 33): the only place a time is drawn, so it can
+    // never cross the rail line, and it matches each row's real position.
+    function renderHourTicks(rows, heights, bounds) {
+      return computeHourTicks(rows, heights, bounds).map(tick =>
+        '<span class="rail-tick" style="top:' + tick.offsetPx + 'px">' + esc(tick.clock) + "</span>"
+      ).join("");
+    }
+
+    // Name and duration of the armed Flex in Session mode, or null when
+    // nothing is armed.
+    function armedFlexInfo() {
+      if (!state.armedFlexId || !state.current) return null;
+      const item = findFlex(state.armedFlexId);
+      if (!item) return null;
+      const duration = Number(item.duration_minutes != null ? item.duration_minutes : item.duration) || 0;
+      return { name: item.name, duration: duration };
+    }
+
+    // The armed Flex of whichever mode is showing, or null.
+    function currentArmedFlexInfo() {
+      return state.templateMode ? templateArmedFlexInfo() : armedFlexInfo();
+    }
+
+    // Names the armed Flex above the rail, so that arming is visible
+    // (issue #190, story 50).
+    function renderArmedBar() {
+      const info = currentArmedFlexInfo();
+      document.getElementById("armed-bar-label").textContent = info ? "Placing " + info.name : "";
+      document.getElementById("armed-bar").hidden = !info;
+    }
+
+    // One Gap row of the rail. With a Flex armed, a Gap it fits is
+    // highlighted and one too short for it is disabled with the reason
+    // (issue #190, stories 10 and 50). `kindAttrs` marks the Gap as the
+    // Session rail's or the Day Template rail's; the click and keydown
+    // handlers select on it.
+    function renderGapRow(row, heightPx, armedInfo, kindAttrs) {
+      let className = "gap";
+      let cta = "Place Flex";
+      let disabledAttrs = "";
+      if (armedInfo && armedInfo.duration > row.durationMin) {
+        className += " disabled";
+        cta = "Too short";
+        disabledAttrs = ' disabled aria-disabled="true" title="' + esc(
+          armedInfo.name + " (" + fmtDur(armedInfo.duration) +
+          ") does not fit in this gap (" + fmtDur(row.durationMin) + ")"
+        ) + '"';
+      } else if (armedInfo) {
+        className += " armed";
+        cta = "Place here";
+      }
+      return '<button type="button" class="' + className + '" ' + kindAttrs + ' data-start="' +
+        esc(row.start) + '" data-end="' + esc(row.end) + '" data-duration="' + row.durationMin +
+        '" style="min-height:' + heightPx + 'px"' + disabledAttrs + '>' +
+        "<span>Gap · " + esc(fmtDur(row.durationMin)) + "</span>" +
+        '<span class="cta">' + cta + "</span></button>";
+    }
+
+    // Shared by the armed bar's Cancel button and Esc (user story 57): Esc
+    // closes the innermost thing open, so an armed Flex is only disarmed
+    // once no dialog and no form are open.
+    function disarmFlex() {
+      if (state.templateMode) {
+        state.templateArmedFlex = null;
+        if (state.templateDraft) renderTemplateEntries();
+      } else {
+        state.armedFlexId = null;
+        if (state.current) render(state.current);
+      }
+    }
+
+    // Whether a Flex is armed for placement in whichever mode is showing.
+    function isFlexArmed() {
+      return state.templateMode ? !!state.templateArmedFlex : !!state.armedFlexId;
+    }
+
+    document.getElementById("armed-bar-cancel").addEventListener("click", disarmFlex);
+
     function renderRail(session) {
       clearGapHover();
+      const blocked = isBlocked(session);
       const wakeClock = session.bounds.wake;
-      const total = Math.max(1, toWakeMin(session.bounds.sleep, wakeClock));
-      document.getElementById("rail").innerHTML = railRows(session).map(row => {
-        const startLabel = clockLabel(row.start, wakeClock);
-        const endLabel = row.end ? clockLabel(row.end, wakeClock) : row.end;
+      const rows = railRows(session);
+      const heights = computeRowHeights(rows, railAvailableHeightPx());
+      const armedInfo = armedFlexInfo();
+      const rowsHtml = rows.map((row, index) => {
+        const h = heights[index];
         if (row.kind === "gap") {
-          const armed = state.armedFlexId ? " armed" : "";
-          const cta = state.armedFlexId ? "Place here" : "Place Flex";
-          return '<button type="button" class="gap' + armed + '" data-kind="gap" data-start="' +
-            esc(row.start) + '" data-end="' + esc(row.end) + '" data-duration="' + row.durationMin + '" style="min-height:' +
-            heightPx(row.durationMin, total, 40) + 'px">' +
-            '<span class="time-tag">' + esc(startLabel) + "</span>" +
-            "<span>Gap · " + esc(fmtDur(row.durationMin)) + "</span>" +
-            '<span class="cta">' + cta + "</span></button>";
+          return renderGapRow(row, h, armedInfo, 'data-kind="gap"');
         }
-        const checklistLabel = checklistName(row.checklist);
-        const icloudTag = row.source === "icloud" ? '<span class="icloud-tag">📅 iCloud</span>' : "";
-        const dailyTag = row.source === "daily" ? '<span class="daily-tag">🔁 daily</span>' : "";
-        return '<button type="button" class="block ' + row.kind + '" data-kind="' + row.kind +
-          '" data-id="' + esc(row.id) + '" style="min-height:' + heightPx(row.durationMin, total, 52) + 'px">' +
-          '<span class="time-tag">' + esc(startLabel) + "</span>" +
-          '<div class="block-title">' + esc(row.name) + icloudTag + dailyTag + "</div>" +
-          (checklistLabel ? '<div class="block-checklist">' + esc(checklistLabel) + "</div>" : "") +
-          '<div class="block-range">' + esc(startLabel) + "–" + esc(endLabel) +
-          " · " + esc(fmtDur(row.durationMin)) + "</div></button>";
+        if (row.kind === "cluster") {
+          return renderClusterRow(row, h, (item, itemHeight, posStyle) =>
+            renderBlock(item, wakeClock, blocked, itemHeight, posStyle));
+        }
+        // A beyond-day-bounds Anchor, drawn past the rail's end.
+        return renderBlock(row, wakeClock, blocked, h, null);
       }).join("");
+      document.getElementById("rail").innerHTML = rowsHtml + renderHourTicks(rows, heights, session.bounds);
     }
 
     function renderTray(session) {
       const unplaced = (session.flexes || []).filter(item => !item.start);
+      const blocked = isBlocked(session);
       const tray = document.getElementById("tray");
       if (!unplaced.length) {
         tray.classList.add("empty");
-        tray.innerHTML =
-          '<div class="tray-label">Unplaced Flex — Place / Change Duration / Drop any time</div>' +
-          "<div>No unplaced Flex.</div>";
+        tray.innerHTML = "No unplaced Flex.";
         return;
       }
       tray.classList.remove("empty");
       tray.innerHTML =
-        '<div class="tray-label">Unplaced Flex — Place / Change Duration / Drop any time</div>' +
+        '<p class="tray-hint">Place / Change Duration / Drop any time</p>' +
         '<div class="tray-chips">' + unplaced.map(item =>
           '<div class="flex-chip' + (state.armedFlexId === item.id ? " armed" : "") +
-          '" data-arm="' + esc(item.id) + '">' +
+          (blocked ? " blocked" : "") +
+          (hasUnsavedItem(item.id) ? " has-unsaved" : "") +
+          '" tabindex="-1" data-arm="' + esc(item.id) +
+          '" data-blocker-item="' + esc(item.id) + '">' +
           '<span class="name">' + esc(item.name) +
-          (item.source === "daily" ? '<span class="daily-tag">🔁 daily</span>' : "") + "</span>" +
+          (item.source === "daily" ? '<span class="daily-tag">🔁 daily</span>' : "") +
+          (hasUnsavedItem(item.id) ? unsavedTagHtml() : "") + "</span>" +
           '<span class="meta">' + esc(fmtDur(item.duration_minutes)) + " · unplaced</span>" +
           '<div class="ops">' +
-          '<button type="button" data-edit-flex="' + esc(item.id) + '">Edit</button>' +
-          '<button type="button" data-place="' + esc(item.id) + '">Place</button>' +
-          '<button type="button" data-drop="' + esc(item.id) + '">Drop</button>' +
+          '<button type="button" data-edit-flex="' + esc(item.id) + '" aria-label="Edit ' + esc(item.name) + '">Edit</button>' +
+          '<button type="button" data-place="' + esc(item.id) + '" aria-label="Place ' + esc(item.name) + '">Place</button>' +
+          '<button type="button" data-drop="' + esc(item.id) + '" aria-label="Drop ' + esc(item.name) + '">Drop</button>' +
           "</div></div>"
         ).join("") + "</div>";
     }
 
     function renderDrafts(session) {
       const drafts = session.drafts || [];
+      const blocked = isBlocked(session);
       const list = document.getElementById("drafts");
       if (!drafts.length) {
         list.classList.add("empty");
@@ -367,15 +824,18 @@ function restoreAutofilled(form, fieldNames) {
       }
       list.classList.remove("empty");
       list.innerHTML =
-        '<div class="drafts-label">Drafts</div>' +
         drafts.map(item =>
-          '<div class="draft-chip">' +
+          '<div class="draft-chip' + (blocked ? " blocked" : "") +
+          (hasUnsavedItem(item.id) ? " has-unsaved" : "") +
+          '" tabindex="-1" data-blocker-item="' +
+          esc(item.id) + '">' +
           '<div class="row"><span>' + esc(item.name) +
           (item.source === "icloud" ? ' <span class="icloud-tag">📅 iCloud</span>' : "") +
           (item.overdue ? ' <span class="overdue-tag">Overdue</span>' : "") +
+          (hasUnsavedItem(item.id) ? unsavedTagHtml() : "") +
           "</span>" +
-          '<button type="button" data-promote="' + esc(item.id) + '">Edit</button>' +
-          '<button type="button" data-drop-draft="' + esc(item.id) + '">Drop</button>' +
+          '<button type="button" data-promote="' + esc(item.id) + '" aria-label="Edit ' + esc(item.name) + '">Edit</button>' +
+          '<button type="button" data-drop-draft="' + esc(item.id) + '" aria-label="Drop ' + esc(item.name) + '">Drop</button>' +
           "</div>" +
           (item.note ? '<div class="draft-note">' + esc(item.note) + "</div>" : "") +
           "</div>"
@@ -387,52 +847,124 @@ function restoreAutofilled(form, fieldNames) {
       const tray = document.getElementById("todos-tray");
       if (!todos.length) {
         tray.classList.add("empty");
-        tray.innerHTML =
-          '<div class="tray-label">To-dos — sometime tomorrow, no time needed</div>' +
-          "<div>No To-dos.</div>";
+        tray.innerHTML = "No To-dos.";
         return;
       }
       tray.classList.remove("empty");
       tray.innerHTML =
-        '<div class="tray-label">To-dos — sometime tomorrow, no time needed</div>' +
+        '<p class="tray-hint">Sometime tomorrow, no time needed</p>' +
         '<div class="tray-chips">' + todos.map(item =>
-          '<div class="todo-chip" data-edit-todo="' + esc(item.id) + '">' +
-          '<span class="name">' + esc(item.name) + "</span>" +
+          '<div class="todo-chip' + (hasUnsavedItem(item.id) ? " has-unsaved" : "") +
+          '" data-edit-todo="' + esc(item.id) + '">' +
+          '<span class="name">' + esc(item.name) +
+          (hasUnsavedItem(item.id) ? unsavedTagHtml() : "") + "</span>" +
           (item.note ? '<div class="note">' + esc(item.note) + "</div>" : "") +
           '<div class="ops">' +
-          '<button type="button" data-edit-todo="' + esc(item.id) + '">Edit</button>' +
-          '<button type="button" data-drop-todo="' + esc(item.id) + '">Drop</button>' +
+          '<button type="button" data-edit-todo="' + esc(item.id) + '" aria-label="Edit ' + esc(item.name) + '">Edit</button>' +
+          '<button type="button" data-drop-todo="' + esc(item.id) + '" aria-label="Drop ' + esc(item.name) + '">Drop</button>' +
           "</div></div>"
         ).join("") + "</div>";
     }
 
+    // The rail, tray, Drafts and To-dos are fully re-rendered on every
+    // change, which would otherwise drop keyboard focus and scroll position
+    // (user story 56, acceptance: re-rendering keeps focus and scroll
+    // position). A focused row is identified by its stable data attributes,
+    // since ids are not always present (a Gap has no id, only a start).
+    const RERENDER_SCROLL_CONTAINERS = [
+      ".area-flexcol", ".area-draftscol", ".drafts", ".area-centre", ".area-todos", ".tray-chips"
+    ];
+    const RERENDER_FOCUS_ATTRS = [
+      "data-id", "data-start", "data-end", "data-arm", "data-edit-flex", "data-place",
+      "data-drop", "data-promote", "data-drop-draft", "data-edit-todo", "data-drop-todo",
+      "data-blocker-item", "data-template-action", "data-source", "data-index", "data-kind"
+    ];
+
+    // A selector that finds `el` again after its subtree is replaced, or null
+    // when nothing about it is stable enough to match on.
+    function describeFocusable(el) {
+      if (!el || el === document.body || el === document.documentElement) return null;
+      if (el.id) return "#" + CSS.escape(el.id);
+      const parts = [];
+      for (const attr of RERENDER_FOCUS_ATTRS) {
+        if (el.hasAttribute(attr)) parts.push("[" + attr + '="' + CSS.escape(el.getAttribute(attr)) + '"]');
+      }
+      if (!parts.length) return null;
+      return el.tagName.toLowerCase() + parts.join("");
+    }
+
+    // The focused row and every scrollable column's offset, before a render.
+    function captureRerenderFocus() {
+      const descriptor = describeFocusable(document.activeElement);
+      const scroll = RERENDER_SCROLL_CONTAINERS.map(sel => {
+        const el = document.querySelector(sel);
+        return el ? [sel, el.scrollTop] : null;
+      }).filter(Boolean);
+      return { descriptor, scroll };
+    }
+
+    // Puts back what captureRerenderFocus took, on the freshly rendered nodes.
+    function restoreRerenderFocus(captured) {
+      const applyScroll = () => {
+        for (const [sel, top] of captured.scroll) {
+          const el = document.querySelector(sel);
+          if (el) el.scrollTop = top;
+        }
+      };
+      applyScroll();
+      if (captured.descriptor) {
+        const el = document.querySelector(captured.descriptor);
+        // preventScroll, because the point is to put focus back exactly
+        // where the scroll position above already left it, not to let the
+        // browser's default focus-follows-scroll pull the column again.
+        if (el) el.focus({ preventScroll: true });
+      }
+      applyScroll();
+    }
+
     function render(session) {
+      const focusCapture = captureRerenderFocus();
       state.current = session;
+      pruneUnsavedForMissingItems(session);
       if (state.armedFlexId) {
         const stillUnplaced = (session.flexes || []).some(
           item => item.id === state.armedFlexId && !item.start
         );
         if (!stillUnplaced) state.armedFlexId = null;
       }
+      // Nothing left to resolve: the page returns to its pre-Submit state, so
+      // a later conflict is amber again until Submit is pressed once more.
+      if (!(session.blocker_entries || []).length) state.submitAttempted = false;
       document.title = session.plan_date_label;
       document.getElementById("plan-date").textContent = session.plan_date_label;
       const weatherEl = document.getElementById("weather");
       const hourlyStrip = document.getElementById("weather-hourly-strip");
       if (session.weather && session.weather.summary) {
+        // Status icons are plain text or single-color (issue #194): the page
+        // builds its own plain-text summary instead of the Plan's emoji one.
+        const plainSummary = [
+          session.weather.location_name,
+          `${session.weather.low_c}\u00b0 / ${session.weather.high_c}\u00b0`,
+          session.weather.condition
+        ].filter(Boolean).join(" · ");
         const hasHourly = Array.isArray(session.weather.hourly) && session.weather.hourly.length > 0;
         if (hasHourly) {
-          weatherEl.innerHTML = `<button type="button" class="weather-pill" id="weather-toggle" aria-expanded="false" aria-controls="weather-hourly-strip"><span class="weather-summary">${esc(session.weather.summary)}</span> <span class="weather-indicator" aria-hidden="true">▾</span></button>`;
+          // The control's state always comes from whether the strip is open
+          // (issue #194), so a re-render must read, not reset, that state.
+          const wasOpen = hourlyStrip ? !hourlyStrip.hidden : false;
+          weatherEl.innerHTML = `<button type="button" class="weather-pill" id="weather-toggle" aria-expanded="${wasOpen}" aria-controls="weather-hourly-strip"><span class="weather-summary">${esc(plainSummary)}</span> <span class="weather-indicator" aria-hidden="true">${wasOpen ? "▴" : "▾"}</span></button>`;
           if (hourlyStrip) {
             hourlyStrip.innerHTML = `<div class="weather-cards-scroll">` +
               session.weather.hourly.map(card => `
                 <div class="weather-card">
                   <span class="card-hour">${esc(card.hour)}</span>
-                  <span class="card-emoji">${esc(card.emoji)}</span>
+                  <span class="card-condition">${esc(card.condition)}</span>
                   <span class="card-temp">${card.temperature_c}°</span>
-                  ${card.precipitation_probability > 0 ? `<span class="card-precip">💧 ${card.precipitation_probability}%</span>` : ""}
+                  ${card.precipitation_probability > 0 ? `<span class="card-precip">${card.precipitation_probability}%</span>` : ""}
                 </div>
               `).join("") +
             `</div>`;
+            hourlyStrip.hidden = !wasOpen;
             const toggle = document.getElementById("weather-toggle");
             toggle.onclick = () => {
               const expanded = toggle.getAttribute("aria-expanded") === "true";
@@ -443,7 +975,7 @@ function restoreAutofilled(form, fieldNames) {
             };
           }
         } else {
-          weatherEl.innerHTML = `<span class="weather-summary">${esc(session.weather.summary)}</span>`;
+          weatherEl.innerHTML = `<span class="weather-summary">${esc(plainSummary)}</span>`;
           if (hourlyStrip) {
             hourlyStrip.hidden = true;
             hourlyStrip.innerHTML = "";
@@ -461,43 +993,212 @@ function restoreAutofilled(form, fieldNames) {
         if (session.weather_one_liner) weatherBits.push(esc(session.weather_one_liner));
         weatherEl.innerHTML = weatherBits.join(" · ");
       }
-      dropStaleBlockers(session.blockers || []);
       document.getElementById("wake-cap").textContent = "↑ " + session.bounds.wake + " wake";
       document.getElementById("sleep-cap").textContent =
         clockLabel(session.bounds.sleep, session.bounds.wake) + " sleep ↓";
       renderTemplateOffer(session);
+      renderArmedBar();
       renderRail(session);
       renderDrafts(session);
       renderTray(session);
       renderTodos(session);
+      renderBlockers(session);
       setChromeEnabled();
+      restoreRerenderFocus(focusCapture);
     }
 
     function renderTemplateOffer(session) {
       document.getElementById("template-offer").hidden = !session.show_template_offer;
     }
 
-    function openSheet(html, kind) {
-      const backdrop = document.getElementById("sheet-backdrop");
-      document.getElementById("sheet").innerHTML = html;
-      backdrop.hidden = false;
-      backdrop.classList.add("open");
+    function libraryRow(label, meta, buttonLabel, { disabled = false, title = "" } = {}) {
+      const row = document.createElement("div");
+      row.className = "library-row";
+      const text = document.createElement("span");
+      const labelEl = document.createElement("span");
+      labelEl.className = "library-row-label";
+      labelEl.textContent = label;
+      text.appendChild(labelEl);
+      if (meta) {
+        const metaEl = document.createElement("span");
+        metaEl.className = "library-row-meta";
+        metaEl.textContent = meta;
+        text.appendChild(metaEl);
+      }
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = buttonLabel;
+      button.disabled = disabled;
+      if (title) button.title = title;
+      row.appendChild(text);
+      row.appendChild(button);
+      return { row, button };
+    }
+
+    async function performLibraryAction(path, payload, errorEl) {
+      const result = await mutate(path, payload, {
+        onError: data => {
+          errorEl.textContent = data.error || "Something went wrong.";
+          errorEl.hidden = false;
+        }
+      });
+      if (result) closeLibraryPicker();
+    }
+
+    async function renderLibraryPicker() {
+      const errorEl = document.getElementById("library-picker-error");
+      errorEl.hidden = true;
+      const activityList = document.getElementById("library-activity-list");
+      const dayList = document.getElementById("library-day-list");
+      activityList.innerHTML = "";
+      dayList.innerHTML = "";
+      const response = await fetchOrServerDown("/api/library", { method: "GET" }, renderLibraryPicker);
+      if (!response) return;
+      const data = await response.json();
+
+      if (!data.activity_templates.length) {
+        activityList.innerHTML = '<p class="library-empty">No Activity Templates yet.</p>';
+      }
+      data.activity_templates.forEach(activity => {
+        const meta = activity.start
+          ? ("Anchor · " + activity.start)
+          : ("Flex" + (activity.duration_minutes ? (" · " + activity.duration_minutes + " min") : ""));
+        const { row, button } = libraryRow(activity.name, meta, "Add");
+        button.addEventListener("click", () => {
+          performLibraryAction("/api/activity-template/insert", { activity_id: activity.id }, errorEl);
+        });
+        activityList.appendChild(row);
+      });
+
+      const reasonEl = document.getElementById("library-day-reason");
+      const blockedByOwnItems = Boolean(state.current && state.current.session_has_items);
+      reasonEl.hidden = !blockedByOwnItems;
+      reasonEl.textContent = blockedByOwnItems
+        ? "Day Templates are disabled because you've already added items to tonight's Session."
+        : "";
+      if (!data.day_templates.length) {
+        dayList.innerHTML = '<p class="library-empty">No Day Templates yet.</p>';
+      }
+      data.day_templates.forEach(template => {
+        const { row, button } = libraryRow(
+          template.name,
+          template.weekday || "",
+          "Apply",
+          { disabled: blockedByOwnItems, title: blockedByOwnItems ? reasonEl.textContent : "" }
+        );
+        button.addEventListener("click", () => {
+          performLibraryAction("/api/template", { action: "apply_named", template_id: template.id }, errorEl);
+        });
+        dayList.appendChild(row);
+      });
+    }
+
+    function openLibraryPicker() {
+      libraryPickerOpener = document.activeElement;
+      const dialog = document.getElementById("library-picker");
+      dialog.showModal();
+      renderLibraryPicker();
+    }
+
+    function closeLibraryPicker() {
+      const dialog = document.getElementById("library-picker");
+      if (dialog.open) dialog.close();
+    }
+
+    document.getElementById("library-picker").addEventListener("close", () => {
+      const opener = libraryPickerOpener;
+      libraryPickerOpener = null;
+      if (opener && document.contains(opener)) opener.focus();
+    });
+
+    // One form host for every add and edit form, including Checklists, day
+    // bounds and Day Template entries: beside the day in #form-host at
+    // 1080px and up, in the #sheet-backdrop dialog below that. Pickers
+    // (Place, Gap) always use the dialog, so they stay native modal dialogs
+    // at every width.
+    function isWideLayout() {
+      return window.matchMedia("(min-width: 1080px)").matches;
+    }
+
+    // Closing a form or dialog returns focus to its opener, or to the
+    // nearest remaining item if the opener is gone (user story 56). A
+    // re-render replaces the whole DOM subtree, so the opener node itself
+    // is never still around; its descriptor is matched against the fresh
+    // nodes instead.
+    let sheetOpenerDescriptor = null;
+
+    // The first item still on the page, in document order, preferring a real
+    // item over the page chrome, so that focus lands somewhere a planner can
+    // carry on from rather than on <body>.
+    function focusNearestRemaining() {
+      const candidate = document.querySelector(
+        "[data-blocker-item], .flex-chip, .draft-chip, .todo-chip"
+      );
+      if (candidate) {
+        candidate.focus();
+        return;
+      }
+      for (const id of ["stamp-anchor", "stamp-flex", "stamp-draft", "stamp-todo", "submit"]) {
+        const el = document.getElementById(id);
+        if (el) {
+          el.focus();
+          return;
+        }
+      }
+    }
+
+    function openSheet(html, kind, isPicker) {
+      sheetOpenerDescriptor = describeFocusable(document.activeElement);
+      captureUnsavedFromOpenForm();
+      const sheet = document.getElementById("sheet");
+      sheet.innerHTML = html;
+      const dialog = document.getElementById("sheet-backdrop");
+      const host = document.getElementById("form-host");
+      if (!isPicker && isWideLayout()) {
+        if (dialog.open) dialog.close();
+        host.hidden = false;
+        host.appendChild(sheet);
+      } else {
+        host.hidden = true;
+        dialog.appendChild(sheet);
+        if (!dialog.open) dialog.showModal();
+      }
+      // A form host is open whether it rendered inline beside the day or as
+      // a dialog; this class is the one state marker other code and tests
+      // check for either case.
+      dialog.classList.add("open");
       state.sheetOpen = true;
       state.sheetKind = kind || "edit";
       setChromeEnabled();
-      const first = document.getElementById("sheet").querySelector("[autofocus]") ||
-        document.getElementById("sheet").querySelector("input, button");
+      const first = sheet.querySelector("[autofocus]") || sheet.querySelector("input, button");
       if (first) first.focus();
     }
 
     function closeSheet() {
-      const backdrop = document.getElementById("sheet-backdrop");
-      backdrop.classList.remove("open");
-      backdrop.hidden = true;
+      // mutate() calls this after every request whether or not a sheet was
+      // ever open, so focus is only ever handed back when there was
+      // something open to close -- otherwise a plain Undo would steal focus
+      // away to "the nearest remaining item" for no reason.
+      const wasOpen = state.sheetOpen;
+      captureUnsavedFromOpenForm();
+      const dialog = document.getElementById("sheet-backdrop");
+      const host = document.getElementById("form-host");
+      if (dialog.open) dialog.close();
+      dialog.classList.remove("open");
+      host.hidden = true;
       document.getElementById("sheet").innerHTML = "";
       state.sheetOpen = false;
       state.sheetKind = null;
       setChromeEnabled();
+      if (!wasOpen) return;
+      const descriptor = sheetOpenerDescriptor;
+      sheetOpenerDescriptor = null;
+      const opener = descriptor && document.querySelector(descriptor);
+      if (opener) {
+        opener.focus();
+      } else {
+        focusNearestRemaining();
+      }
     }
 
     function durationFields(start, durationMin, startLabelId) {
@@ -515,9 +1216,7 @@ function restoreAutofilled(form, fieldNames) {
       form.dataset.durationMode = mode;
       const durationLabel = form.querySelector("#duration-label");
       const endLabel = form.querySelector("#end-label");
-      if (durationLabel) durationLabel.classList.toggle("is-derived", asEnd);
       if (durationLabel) durationLabel.classList.toggle("is-authoritative", !asEnd);
-      if (endLabel) endLabel.classList.toggle("is-derived", !asEnd);
       if (endLabel) endLabel.classList.toggle("is-authoritative", asEnd);
       if (form.duration_minutes) form.duration_minutes.required = !asEnd;
       if (form.end) form.end.required = asEnd;
@@ -573,6 +1272,10 @@ function restoreAutofilled(form, fieldNames) {
         durationFields(start, durationMin);
     }
 
+    function findAnchor(itemId) {
+      return (state.current.anchors || []).find(item => item.id === itemId);
+    }
+
     function findFlex(itemId) {
       return (state.current.flexes || []).find(item => item.id === itemId);
     }
@@ -600,6 +1303,7 @@ function restoreAutofilled(form, fieldNames) {
         '<button type="button" class="ghost" data-close>Cancel</button></div></form>',
         "stamp"
       );
+      registerUnsavedForm(document.getElementById("add-flex"), unsavedNewKey("flex"));
     }
 
     function sheetAddDraft() {
@@ -611,6 +1315,7 @@ function restoreAutofilled(form, fieldNames) {
         '<button type="button" class="ghost" data-close>Cancel</button></div></form>',
         "stamp"
       );
+      registerUnsavedForm(document.getElementById("add-draft"), unsavedNewKey("draft"));
     }
 
     function sheetPromote(item) {
@@ -623,7 +1328,6 @@ function restoreAutofilled(form, fieldNames) {
       const defaultKind = item.default_kind || "anchor";
       openSheet(
         "<h2>Edit Draft · " + esc(item.name) + "</h2>" +
-        '<p class="hint">A new opaque id is minted. The Draft’s id does not leak.</p>' +
         '<form id="promote-draft" data-id="' + esc(item.id) + '" data-original-name="' + esc(item.name) + '" data-stripped-name="' + esc(strippedName) + '">' +
         '<label>Name <input name="name" required value="' + esc(strippedName) + '"></label>' +
         '<label>Promote to <select name="kind">' +
@@ -637,6 +1341,7 @@ function restoreAutofilled(form, fieldNames) {
         '<p class="hint" id="promote-todo-hint" hidden>To-do needs nothing else — its note carries over if it has one.</p>' +
         checklistField("") +
         '<div class="actions"><button class="primary" type="submit">Promote</button>' +
+        '<button type="button" class="ghost" data-save-draft-name="' + esc(item.id) + '">Save name</button>' +
         '<button type="button" class="ghost" data-close>Cancel</button>' +
         '<button type="button" class="danger" data-drop-draft="' + esc(item.id) + '">Drop</button></div></form>'
       );
@@ -646,6 +1351,7 @@ function restoreAutofilled(form, fieldNames) {
         setDurationMode(form, "end");
         form.end.value = suggestedEnd;
       }
+      form.name.addEventListener("input", () => markTouched(form, ["name"]));
       const kind = form.querySelector('[name="kind"]');
       kind.addEventListener("change", () => syncPromoteFields(form));
       syncPromoteFields(form);
@@ -659,6 +1365,7 @@ function restoreAutofilled(form, fieldNames) {
       if (item.suggested_duration_minutes) nameSuppliedFields.push("duration_minutes");
       markTouched(form, nameSuppliedFields);
       suggestFromName(form);
+      registerUnsavedForm(form, unsavedItemKey(item.id));
     }
 
     function sheetEditDraft(item) {
@@ -668,7 +1375,7 @@ function restoreAutofilled(form, fieldNames) {
     function syncPromoteFields(form) {
       const asFlex = form.kind.value === "flex";
       const asTodo = form.kind.value === "todo";
-      if (form.dataset.originalName !== undefined) {
+      if (form.dataset.originalName !== undefined && !isTouched(form, "name")) {
         form.name.value = asTodo ? form.dataset.originalName : form.dataset.strippedName;
       }
       form.start.required = !asFlex && !asTodo;
@@ -680,6 +1387,7 @@ function restoreAutofilled(form, fieldNames) {
       document.getElementById("promote-flex-hint").hidden = !asFlex;
       document.getElementById("promote-todo-hint").hidden = !asTodo;
       if (form.checklist) form.checklist.closest("label").hidden = asTodo;
+      if (form.checklist_items) form.checklist_items.closest("label").hidden = asTodo;
       const row = form.querySelector(".row");
       if (row) row.hidden = asTodo;
       form.duration_minutes.required = !asTodo && form.dataset.durationMode !== "end";
@@ -696,6 +1404,7 @@ function restoreAutofilled(form, fieldNames) {
         '<button type="button" class="ghost" data-close>Cancel</button></div></form>',
         "stamp"
       );
+      registerUnsavedForm(document.getElementById("add-todo"), unsavedNewKey("todo"));
     }
 
     function sheetEditActivity(item, currentKind) {
@@ -738,6 +1447,7 @@ function restoreAutofilled(form, fieldNames) {
       if (item.duration_minutes) touchedFields.push("duration_minutes");
       if (touchedFields.length) markTouched(form, touchedFields);
       suggestFromName(form);
+      registerUnsavedForm(form, unsavedItemKey(item.id));
     }
 
     async function ensureTemplatePrefill(form) {
@@ -823,48 +1533,77 @@ function restoreAutofilled(form, fieldNames) {
       sheetEditActivity(item, "todo");
     }
 
-    function sheetPlace(item) {
-      const opts = gapRows().map(gap =>
-        '<button type="button" data-place-at="' + esc(item.id) + '" data-start="' + esc(gap.start) + '">' +
-        esc(gap.start) + "–" + esc(gap.end) + " · " + esc(fmtDur(gap.durationMin)) + "</button>"
-      ).join("");
+    // A Gap with nothing armed opens this picker (issue #190): the Gap's
+    // range and duration, fitting Flex first with Start/End actions, and
+    // non-fitting Flex disabled with the reason.
+    function sheetGapPlace(gapStart, gapEnd, preferredOrientation = "start") {
+      const wakeClock = state.current.bounds.wake;
+      const gapDuration = toWakeMin(gapEnd, wakeClock) - toWakeMin(gapStart, wakeClock);
+      const candidates = (state.current.flexes || [])
+        .filter(item => !item.start)
+        .map(item => ({
+          item: item,
+          duration: Number(item.duration_minutes != null ? item.duration_minutes : item.duration)
+        }));
+      const fitting = candidates.filter(candidate => candidate.duration <= gapDuration);
+      const tooLong = candidates.filter(candidate => !(candidate.duration <= gapDuration));
+      const rows = fitting
+        .map((candidate, index) => gapPickerRow(candidate, {
+          gapStart: gapStart,
+          gapEnd: gapEnd,
+          preferredOrientation: preferredOrientation,
+          autofocus: index === 0
+        }))
+        .concat(tooLong.map(candidate => gapPickerRefusedRow(candidate, gapDuration)));
       openSheet(
-        "<h2>Place Flex · " + esc(item.name) + " (" + esc(fmtDur(item.duration_minutes)) + ")</h2>" +
-        '<p class="hint">Snap to a Gap start, or type a clock time.</p>' +
-        '<div class="choice-row">' + (opts || "<span>No Gaps.</span>") + "</div>" +
-        '<form id="place-flex" data-id="' + esc(item.id) + '">' +
-        '<label>Start <input name="start" type="time" required></label>' +
-        '<div class="actions"><button class="primary" type="submit">Place</button>' +
-        '<button type="button" class="ghost" data-close>Cancel</button></div></form>'
+        "<h2>Place into this Gap</h2>" +
+        '<p class="hint">Gap ' + esc(gapStart) + "–" + esc(gapEnd) + " · " + esc(fmtDur(gapDuration)) +
+        ". Choose a Flex to place at its start or its end.</p>" +
+        '<div class="gap-place-list">' + (rows.join("") || "<span>No unplaced Flex.</span>") + "</div>" +
+        '<div class="actions">' +
+        '<button type="button" class="ghost" data-add-anchor-here="' + esc(gapStart) + '">Add an Anchor here</button>' +
+        '<button type="button" class="ghost" data-close>Cancel</button></div>',
+        "edit",
+        true
       );
     }
 
-    function sheetGapPlace(gapStart, gapEnd, preferredOrientation = "start") {
-      const unplaced = (state.current.flexes || []).filter(item => !item.start);
-      const isStartPref = preferredOrientation === "start";
-      const isEndPref = preferredOrientation === "end";
-      const opts = unplaced.map((item, index) => {
-        const duration = Number(item.duration_minutes != null ? item.duration_minutes : item.duration);
-        const endStart = toClock(toMin(gapEnd) - duration);
-        const startClass = isStartPref ? "primary" : "ghost";
-        const endClass = isEndPref ? "primary" : "ghost";
-        const startAutofocus = (index === 0 && isStartPref) ? ' autofocus data-prioritized="true"' : (isStartPref ? ' data-prioritized="true"' : "");
-        const endAutofocus = (index === 0 && isEndPref) ? ' autofocus data-prioritized="true"' : (isEndPref ? ' data-prioritized="true"' : "");
-        return (
-          '<div class="gap-place-row" data-flex-id="' + esc(item.id) + '">' +
-          '<div class="gap-place-label"><strong>' + esc(item.name) + '</strong> · ' + esc(fmtDur(duration)) + '</div>' +
-          '<div class="actions" style="margin-top: 0.3rem;">' +
-          '<button type="button" class="' + startClass + '" data-place-at="' + esc(item.id) + '" data-start="' + esc(gapStart) + '" data-placement="start"' + startAutofocus + '>At start</button>' +
-          '<button type="button" class="' + endClass + '" data-place-at="' + esc(item.id) + '" data-start="' + esc(endStart) + '" data-placement="end"' + endAutofocus + '>At end</button>' +
-          '</div></div>'
-        );
-      }).join("");
-      openSheet(
-        "<h2>Place into this Gap</h2>" +
-        '<p class="hint">Gap ' + esc(gapStart) + "–" + esc(gapEnd) + ". Stamp Flex to add to the tray; clicking a Gap Places it.</p>" +
-        '<div class="gap-place-list">' + (opts || "<span>No unplaced Flex.</span>") + "</div>" +
-        '<div class="actions"><button type="button" class="ghost" data-close>Cancel</button></div>'
-      );
+    // Name and duration of one Flex in the Gap picker.
+    function gapPickerLabel(item, duration) {
+      return '<div class="gap-place-label"><strong>' + esc(item.name) + "</strong> · " +
+        esc(fmtDur(duration)) + "</div>";
+    }
+
+    // A Flex that fits: the half of the Gap the owner aimed at is the primary
+    // action, and on the first row it also takes focus.
+    function gapPickerRow({ item, duration }, { gapStart, gapEnd, preferredOrientation, autofocus }) {
+      const endStart = toClock(toMin(gapEnd) - duration);
+      const action = (placement, start, label) => {
+        const isPreferred = placement === preferredOrientation;
+        let attrs = isPreferred ? ' class="primary" data-prioritized="true"' : ' class="ghost"';
+        if (isPreferred && autofocus) attrs += " autofocus";
+        return '<button type="button"' + attrs + ' data-place-at="' + esc(item.id) +
+          '" data-start="' + esc(start) + '" data-placement="' + placement + '">' + label + "</button>";
+      };
+      return '<div class="gap-place-row" data-flex-id="' + esc(item.id) + '">' +
+        gapPickerLabel(item, duration) +
+        '<div class="actions">' +
+        action("start", gapStart, "At start") +
+        action("end", endStart, "At end") +
+        "</div></div>";
+    }
+
+    // A Flex too long for the Gap: disabled, with the reason in words
+    // (issue #190, story 10).
+    function gapPickerRefusedRow({ item, duration }, gapDuration) {
+      return '<div class="gap-place-row disabled" data-flex-id="' + esc(item.id) + '">' +
+        gapPickerLabel(item, duration) +
+        '<div class="gap-place-reason">Does not fit: ' + esc(fmtDur(duration)) +
+        " needed, this Gap is " + esc(fmtDur(gapDuration)) + ".</div>" +
+        '<div class="actions">' +
+        '<button type="button" class="ghost" disabled aria-disabled="true">At start</button>' +
+        '<button type="button" class="ghost" disabled aria-disabled="true">At end</button>' +
+        "</div></div>";
     }
 
     function saveToLibraryButton(item, kind) {
@@ -877,16 +1616,18 @@ function restoreAutofilled(form, fieldNames) {
       sheetEditActivity(item, "flex");
     }
 
-    function sheetAddAnchor() {
+    function sheetAddAnchor(start = "") {
       openSheet(
         "<h2>Add Anchor</h2><form id=\"add-anchor\">" +
-        formFields("", "", 60) +
+        formFields("", start, 60) +
         checklistField("") +
         '<div class="actions"><button class="primary" type="submit">Add Anchor</button>' +
         '<button type="button" class="ghost" data-close>Cancel</button></div></form>',
         "stamp"
       );
-      initDurationToggle(document.getElementById("add-anchor"));
+      const form = document.getElementById("add-anchor");
+      initDurationToggle(form);
+      registerUnsavedForm(form, unsavedNewKey("anchor"));
     }
 
     function sheetEditAnchor(item) {
@@ -938,9 +1679,7 @@ function restoreAutofilled(form, fieldNames) {
           const end = activityForm.elements.end;
           const start = activityForm.elements.start.value;
           const asEnd = activityForm.dataset.durationMode === "end";
-          document.getElementById("activity-duration-label").classList.toggle("is-derived", asEnd);
           document.getElementById("activity-duration-label").classList.toggle("is-authoritative", !asEnd);
-          document.getElementById("activity-end-label").classList.toggle("is-derived", !asEnd);
           document.getElementById("activity-end-label").classList.toggle("is-authoritative", asEnd);
           if (!start) return;
           if (asEnd && end.value) {
@@ -979,7 +1718,7 @@ function restoreAutofilled(form, fieldNames) {
         "<h2>" + (index === -1 ? "Add " : "Edit ") + (kind === "anchor" ? "Anchor" : "Flex") + "</h2>" +
         '<form id="template-entry" data-kind="' + kind + '" data-index="' + index + '">' +
         timing +
-        checklistField(entry.checklist) +
+        checklistField(entry.checklist, undefined, false) +
         '<div class="actions"><button class="primary" type="submit">Update</button>' +
         (index >= 0 && kind === "anchor" ? '<button type="button" class="ghost" id="template-make-flex" data-index="' + index + '">Make Flex</button>' : '') +
         (index >= 0 ? '<button type="button" class="danger" id="template-drop-entry" data-index="' + index + '" data-kind="' + kind + '">Drop</button>' : '') +
@@ -995,9 +1734,30 @@ function restoreAutofilled(form, fieldNames) {
       }
     }
 
+    // Marks every item that overlaps another, in place. Every pair is
+    // compared, not only neighbours in start order, so a short Anchor wholly
+    // inside a long one is caught too (spec #176).
+    function markOverlaps(items, wakeClock) {
+      const span = item => [toWakeMin(item.start, wakeClock), toWakeMin(item.end, wakeClock)];
+      items.forEach(item => { item.overlap = false; });
+      for (let i = 0; i < items.length; i += 1) {
+        for (let j = i + 1; j < items.length; j += 1) {
+          const [startA, endA] = span(items[i]);
+          const [startB, endB] = span(items[j]);
+          if (startA < endB && startB < endA) {
+            items[i].overlap = true;
+            items[j].overlap = true;
+          }
+        }
+      }
+    }
+
+    // Row-building (gaps, overlap clustering into lanes, sizing) is the
+    // shared pure rail.js module (issue #185); this just shapes the
+    // Day Template's draft Anchors into the flat occupied-item list it expects.
+    // Templates have no server-side conflict list, so their only warning --
+    // overlapping Anchors -- is marked here.
     function templateRailRows() {
-      const wakeClock = state.templateDraft.bounds.wake;
-      const sleep = toWakeMin(state.templateDraft.bounds.sleep, wakeClock);
       const occupied = (state.templateDraft.anchors || []).map((item, index) => {
         const durationMin = item.end
           ? toWakeMin(item.end, item.start)
@@ -1012,81 +1772,84 @@ function restoreAutofilled(form, fieldNames) {
           end: end,
           checklist: item.checklist,
           daily: Boolean(item.daily),
-          activity: item.activity,
-          overlap: false
+          activity: item.activity
         };
-      }).sort((a, b) => toWakeMin(a.start, wakeClock) - toWakeMin(b.start, wakeClock));
+      });
+      markOverlaps(occupied, state.templateDraft.bounds.wake);
+      return buildRailRows(occupied, state.templateDraft.bounds);
+    }
 
-      for (let i = 0; i < occupied.length - 1; i++) {
-        const cur = occupied[i];
-        const nxt = occupied[i + 1];
-        if (toWakeMin(cur.end, wakeClock) > toWakeMin(nxt.start, wakeClock)) {
-          cur.overlap = true;
-          nxt.overlap = true;
-        }
-      }
+    // Renders one draft Day Template Anchor's block.
+    function renderTemplateBlock(item, wakeClock, heightPx, posStyle) {
+      const startLabel = clockLabel(item.start, wakeClock);
+      const endLabel = item.end ? clockLabel(item.end, wakeClock) : item.end;
+      const checklistLabel = checklistName(item.checklist);
+      const dailyTag = item.daily ? '<span class="daily-tag">🔁 daily</span>' : "";
+      const style = blockStyle(heightPx, posStyle);
+      return '<button type="button" class="block anchor' + (item.overlap ? " conflict" : "") +
+        '" data-template-entry="' +
+        (item.activity ? "activity" : "anchor") + '" data-template-source-kind="anchor" data-template-index="' +
+        item.originalIndex + '" style="' + style + '">' +
+        '<div class="block-title">' + esc(item.name) + dailyTag + "</div>" +
+        (checklistLabel ? '<div class="block-checklist">' + esc(checklistLabel) + "</div>" : "") +
+        (item.overlap ? '<div class="conflict-label">⚠ Overlap</div>' : "") +
+        '<div class="block-range">' + esc(startLabel) + "–" + esc(endLabel) +
+        " · " + esc(fmtDur(item.durationMin)) + "</div></button>";
+    }
 
-      const rows = [];
-      let cursor = 0;
-      for (const item of occupied) {
-        const start = toWakeMin(item.start, wakeClock);
-        if (start > cursor) {
-          rows.push({
-            kind: "gap",
-            start: toClock(toMin(wakeClock) + cursor),
-            end: item.start,
-            durationMin: start - cursor
-          });
-        }
-        rows.push(item);
-        cursor = Math.max(cursor, toWakeMin(item.end, wakeClock));
-      }
-      if (sleep > cursor) {
-        rows.push({
-          kind: "gap",
-          start: toClock(toMin(wakeClock) + cursor),
-          end: state.templateDraft.bounds.sleep,
-          durationMin: sleep - cursor
-        });
-      }
-      return rows;
+    // Display name of an unplaced Day Template entry.
+    function templateEntryName(entry, index, source) {
+      if (source === "daily") return entry.name;
+      return entry.name || (entry.activity ? "Activity: " + entry.activity : "Flex " + (index + 1));
+    }
+
+    // Duration in minutes of an unplaced Day Template entry. A template Flex
+    // carries `duration`; a Daily Activity comes from the Library with
+    // `duration_minutes`.
+    function templateEntryDuration(entry, source) {
+      if (source === "daily") return Number(entry.duration_minutes || entry.duration) || 0;
+      return Number(entry.duration || entry.duration_minutes) || 0;
+    }
+
+    // Name and duration of the armed Flex or Daily Activity in Day Template
+    // mode, or null when nothing is armed.
+    function templateArmedFlexInfo() {
+      const armed = state.templateArmedFlex;
+      if (!armed || !state.templateDraft) return null;
+      const entries = armed.source === "flex"
+        ? (state.templateDraft.flexes || [])
+        : (state.templateDraft.dailyActivities || []);
+      const entry = entries[armed.index];
+      if (!entry) return null;
+      return {
+        name: templateEntryName(entry, armed.index, armed.source),
+        duration: templateEntryDuration(entry, armed.source)
+      };
     }
 
     function renderTemplateEntries() {
+      const focusCapture = captureRerenderFocus();
       clearGapHover();
       renderBounds(state.templateDraft.bounds);
       const wakeClock = state.templateDraft.bounds.wake;
-      const total = Math.max(1, toWakeMin(state.templateDraft.bounds.sleep, wakeClock));
       const rail = document.getElementById("rail");
       const rows = templateRailRows();
+      const heights = computeRowHeights(rows, railAvailableHeightPx());
+      const armedInfo = templateArmedFlexInfo();
 
-      rail.innerHTML = rows.map(row => {
-        const startLabel = clockLabel(row.start, wakeClock);
-        const endLabel = row.end ? clockLabel(row.end, wakeClock) : row.end;
+      const rowsHtml = rows.map((row, index) => {
+        const h = heights[index];
         if (row.kind === "gap") {
-          const armed = state.templateArmedFlex ? " armed" : "";
-          const cta = state.templateArmedFlex ? "Place here" : "Place Flex";
-          return '<button type="button" class="gap' + armed + '" data-template-gap="true" data-start="' +
-            esc(row.start) + '" data-end="' + esc(row.end) + '" data-duration="' + row.durationMin + '" style="min-height:' +
-            heightPx(row.durationMin, total, 40) + 'px">' +
-            '<span class="time-tag">' + esc(startLabel) + "</span>" +
-            "<span>Gap · " + esc(fmtDur(row.durationMin)) + "</span>" +
-            '<span class="cta">' + cta + "</span></button>";
+          return renderGapRow(row, h, armedInfo, 'data-template-gap="true"');
         }
-        const checklistLabel = checklistName(row.checklist);
-        const dailyTag = row.daily ? '<span class="daily-tag">🔁 daily</span>' : "";
-        const overlapClass = row.overlap ? " overlap" : "";
-        return '<button type="button" class="block anchor' + overlapClass + '" data-template-entry="' +
-          (row.activity ? "activity" : "anchor") + '" data-template-source-kind="anchor" data-template-index="' +
-          row.originalIndex + '" style="min-height:' + heightPx(row.durationMin, total, 52) + 'px">' +
-          '<span class="time-tag">' + esc(startLabel) + "</span>" +
-          '<div class="block-title">' + esc(row.name) + dailyTag + "</div>" +
-          (checklistLabel ? '<div class="block-checklist">' + esc(checklistLabel) + "</div>" : "") +
-          '<div class="block-range">' + esc(startLabel) + "–" + esc(endLabel) +
-          " · " + esc(fmtDur(row.durationMin)) + "</div></button>";
+        return renderClusterRow(row, h, (item, itemHeight, posStyle) =>
+          renderTemplateBlock(item, wakeClock, itemHeight, posStyle));
       }).join("");
+      rail.innerHTML = rowsHtml + renderHourTicks(rows, heights, state.templateDraft.bounds);
 
+      renderArmedBar();
       renderTemplateTray();
+      restoreRerenderFocus(focusCapture);
     }
 
     function renderTemplateTray() {
@@ -1097,9 +1860,7 @@ function restoreAutofilled(form, fieldNames) {
       const totalCount = flexes.length + daily.length;
       if (!totalCount) {
         tray.classList.add("empty");
-        tray.innerHTML =
-          '<div class="tray-label">Unplaced Flex & Daily Activities — Place / Change Duration / Drop any time</div>' +
-          "<div>No unplaced Flex or Daily Activities.</div>";
+        tray.innerHTML = "No unplaced Flex or Daily Activities.";
         return;
       }
       tray.classList.remove("empty");
@@ -1107,34 +1868,34 @@ function restoreAutofilled(form, fieldNames) {
         const isArmed = state.templateArmedFlex && state.templateArmedFlex.source === "flex" && state.templateArmedFlex.index === index;
         const armedClass = isArmed ? " armed" : "";
         const dailyTag = entry.daily ? '<span class="daily-tag">🔁 daily</span>' : "";
-        const dur = entry.duration || entry.duration_minutes || 0;
+        const name = templateEntryName(entry, index, "flex");
         return '<div class="flex-chip' + armedClass + '" data-template-chip="true" data-source="flex" data-index="' + index + '">' +
-          '<span class="name">' + esc(entry.name || (entry.activity ? ("Activity: " + entry.activity) : ("Flex " + (index + 1)))) + dailyTag + '</span>' +
-          '<span class="meta">' + esc(fmtDur(dur)) + ' · unplaced</span>' +
+          '<span class="name">' + esc(name) + dailyTag + '</span>' +
+          '<span class="meta">' + esc(fmtDur(templateEntryDuration(entry, "flex"))) + ' · unplaced</span>' +
           '<div class="ops">' +
-          '<button type="button" data-template-action="edit" data-source="flex" data-index="' + index + '">Edit</button>' +
-          '<button type="button" data-template-action="place" data-source="flex" data-index="' + index + '">Place</button>' +
-          '<button type="button" data-template-action="change-duration" data-source="flex" data-index="' + index + '">Change Duration</button>' +
-          '<button type="button" data-template-action="drop" data-source="flex" data-index="' + index + '">Drop</button>' +
+          '<button type="button" data-template-action="edit" data-source="flex" data-index="' + index + '" aria-label="Edit ' + esc(name) + '">Edit</button>' +
+          '<button type="button" data-template-action="place" data-source="flex" data-index="' + index + '" aria-label="Place ' + esc(name) + '">Place</button>' +
+          '<button type="button" data-template-action="change-duration" data-source="flex" data-index="' + index + '" aria-label="Change duration of ' + esc(name) + '">Change Duration</button>' +
+          '<button type="button" data-template-action="drop" data-source="flex" data-index="' + index + '" aria-label="Drop ' + esc(name) + '">Drop</button>' +
           '</div></div>';
       });
 
       const dailyChips = daily.map((entry, index) => {
         const isArmed = state.templateArmedFlex && state.templateArmedFlex.source === "daily" && state.templateArmedFlex.index === index;
         const armedClass = isArmed ? " armed" : "";
-        const dur = entry.duration_minutes || entry.duration || 0;
+        const name = templateEntryName(entry, index, "daily");
         return '<div class="flex-chip' + armedClass + '" data-template-chip="true" data-source="daily" data-index="' + index + '">' +
-          '<span class="name">' + esc(entry.name) + '<span class="daily-tag">🔁 daily</span></span>' +
-          '<span class="meta">' + esc(fmtDur(dur)) + ' · unplaced</span>' +
+          '<span class="name">' + esc(name) + '<span class="daily-tag">🔁 daily</span></span>' +
+          '<span class="meta">' + esc(fmtDur(templateEntryDuration(entry, "daily"))) + ' · unplaced</span>' +
           '<div class="ops">' +
-          '<button type="button" data-template-action="place" data-source="daily" data-index="' + index + '">Place</button>' +
-          '<button type="button" data-template-action="change-duration" data-source="daily" data-index="' + index + '">Change Duration</button>' +
-          '<button type="button" data-template-action="drop" data-source="daily" data-index="' + index + '">Drop</button>' +
+          '<button type="button" data-template-action="place" data-source="daily" data-index="' + index + '" aria-label="Place ' + esc(name) + '">Place</button>' +
+          '<button type="button" data-template-action="change-duration" data-source="daily" data-index="' + index + '" aria-label="Change duration of ' + esc(name) + '">Change Duration</button>' +
+          '<button type="button" data-template-action="drop" data-source="daily" data-index="' + index + '" aria-label="Drop ' + esc(name) + '">Drop</button>' +
           '</div></div>';
       });
 
       tray.innerHTML =
-        '<div class="tray-label">Unplaced Flex & Daily Activities — Place / Change Duration / Drop any time</div>' +
+        '<p class="tray-hint">Place / Change Duration / Drop any time</p>' +
         '<div class="tray-chips">' + flexChips.concat(dailyChips).join("") + '</div>';
     }
 
@@ -1143,6 +1904,9 @@ function restoreAutofilled(form, fieldNames) {
       if (!state.templateArmedFlex) return;
       const { source, index } = state.templateArmedFlex;
       state.templateArmedFlex = null;
+      const placed = source === "flex"
+        ? state.templateDraft.flexes[index]
+        : state.templateDraft.dailyActivities[index];
       if (source === "flex") {
         const entry = state.templateDraft.flexes.splice(index, 1)[0];
         entry.start = start;
@@ -1163,6 +1927,7 @@ function restoreAutofilled(form, fieldNames) {
       }
       markTemplateDirty();
       renderTemplateEntries();
+      announce(placementMessage(templateEntryName(placed, index, source), start, state.templateDraft.bounds.wake));
     }
 
     function templateSheetChangeDuration(source, index) {
@@ -1196,27 +1961,44 @@ function restoreAutofilled(form, fieldNames) {
         '<div class="actions"><button class="primary" type="submit">Update</button>' +
         '<button type="button" class="ghost" data-close>Cancel</button></div></form>'
       );
+      if (!state.templateMode) {
+        registerUnsavedForm(document.getElementById("edit-bounds"), unsavedBoundKey(which));
+      }
     }
 
     let mutating = false;
-    async function mutate(path, payload) {
-      if (mutating) return null;
+    // `onError` replaces the default refusal message in the sheet. `reopen`
+    // replaces the default close-on-success: Draft and To-do forms stay open
+    // and empty, ready for the next item (story 44), while Anchor and Flex
+    // keep closing after saving. `unsavedKey` names the unsaved record this
+    // request saves or removes, so success can clear it (stories 16, 17).
+    async function mutate(path, payload, { onError, reopen, unsavedKey } = {}) {
+      if (mutating || sessionClosed) return null;
       mutating = true;
       const submitButton = document.querySelector("#sheet button[type='submit']");
       if (submitButton) submitButton.disabled = true;
       try {
-        const response = await request(path, {
+        const response = await fetchOrServerDown(path, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload)
-        });
+        }, () => mutate(path, payload));
+        if (!response) return null;
         const data = await response.json();
         if (!response.ok) {
-          showSheetError(data.error || "Something went wrong.");
+          if (onError) {
+            onError(data);
+          } else {
+            showSheetError(data.error || "Something went wrong.");
+          }
           return null;
         }
-        closeSheet();
+        // Clear before rendering, so the marks this render draws already
+        // leave out the record this request just saved or removed. Any other
+        // form that is open keeps its own input, captured as it closes.
+        if (unsavedKey) clearUnsavedRecord(unsavedKey);
         render(data);
+        if (reopen) reopen(); else closeSheet();
         return data;
       } finally {
         mutating = false;
@@ -1224,18 +2006,51 @@ function restoreAutofilled(form, fieldNames) {
       }
     }
 
-    function showSheetError(message) {
+    // Issue #179: a Flex refusal names the reason and, when the server offers
+    // a next free start, a one-click fix beside the message -- in the sheet
+    // when a form is open, in the toast when the refusal came from the rail.
+    function showFitRefusal(data, placeAtOfferedStart) {
+      const message = (data && data.error) || "Something went wrong.";
+      const offeredStart = data && data.next_free_start;
+      const fixLabel = offeredStart ? "Place at " + offeredStart : null;
+      const fix = offeredStart ? placeAtOfferedStart : null;
+      // A toast raised while a <dialog> is open as a native modal (the Gap
+      // picker, issue #190) is inert -- the dialog's top layer blocks it
+      // from ever being clicked -- so this always has to land inside the
+      // sheet while one is open, in or out of a <form>.
+      if (state.sheetOpen) {
+        showSheetError(message, fixLabel, fix);
+      } else {
+        showToast(message, fix ? { label: fixLabel, onClick: fix } : null);
+      }
+    }
+
+    function showSheetError(message, actionLabel, onAction) {
       const sheet = document.getElementById("sheet");
-      const form = sheet.querySelector("form");
-      if (!form) return;
-      let el = form.querySelector(".field-error");
+      // The Gap picker (issue #190) has no <form>, just buttons; the error
+      // then anchors to the sheet itself instead of a form.
+      const container = sheet.querySelector("form") || sheet;
+      let el = container.querySelector(".field-error");
       if (!el) {
         el = document.createElement("p");
         el.className = "field-error";
-        form.insertBefore(el, form.firstChild);
+        container.insertBefore(el, container.firstChild);
       }
+      // Refusals are announced (issue #193): the message appears in a form
+      // the planner is already in, where nothing else would speak it.
+      el.setAttribute("role", "alert");
       el.textContent = message;
       el.hidden = false;
+      const staleAction = container.querySelector(".field-error-fix");
+      if (staleAction) staleAction.remove();
+      if (actionLabel && onAction) {
+        const actionButton = document.createElement("button");
+        actionButton.type = "button";
+        actionButton.className = "ghost field-error-fix";
+        actionButton.textContent = actionLabel;
+        actionButton.addEventListener("click", onAction);
+        el.insertAdjacentElement("afterend", actionButton);
+      }
     }
 
     async function loadSession() {
@@ -1247,6 +2062,7 @@ function restoreAutofilled(form, fieldNames) {
         const template = await response.json();
         document.querySelector(".kicker").textContent = "Day Template";
         document.getElementById("plan-date").textContent = template.name || "New Template";
+        document.getElementById("flexcol-heading").textContent = "Unplaced Flex & Daily Activities";
         document.getElementById("weather").textContent = "Reusable template · changes stay in template mode";
         const strip = document.getElementById("weather-hourly-strip");
         if (strip) { strip.hidden = true; strip.innerHTML = ""; }
@@ -1269,13 +2085,11 @@ function restoreAutofilled(form, fieldNames) {
         state.templateArmedFlex = null;
         document.body.classList.add("template-mode");
         renderTemplateEntries();
-        document.querySelector(".stamps").hidden = false;
         document.getElementById("template-offer").hidden = true;
         document.getElementById("submit").hidden = true;
         document.getElementById("undo").hidden = true;
         document.getElementById("redo").hidden = true;
         document.getElementById("reset").hidden = true;
-        document.getElementById("todos-tray").hidden = true;
         document.getElementById("template-mode-label").textContent =
           "Reusable Day Template · " + (template.template_id || "new");
         document.getElementById("template-editor").onsubmit = async (event) => {
@@ -1337,18 +2151,33 @@ function restoreAutofilled(form, fieldNames) {
     }
 
     async function dropFlex(itemId) {
+      const item = findFlex(itemId);
       state.armedFlexId = state.armedFlexId === itemId ? null : state.armedFlexId;
-      await mutate("/api/drop", { kind: "flex", id: itemId });
+      const data = await mutate("/api/drop", { kind: "flex", id: itemId }, { unsavedKey: unsavedItemKey(itemId) });
+      if (data) showDropToast(item, "Flex");
     }
 
     async function dropDraft(itemId) {
-      await mutate("/api/drop", { kind: "draft", id: itemId });
+      const item = findDraft(itemId);
+      const data = await mutate("/api/drop", { kind: "draft", id: itemId }, { unsavedKey: unsavedItemKey(itemId) });
+      if (data) showDropToast(item, "Draft");
     }
 
     async function placeFlexAt(itemId, start) {
       clearGapHover();
+      const item = findFlex(itemId);
       state.armedFlexId = null;
-      await mutate("/api/place", { id: itemId, start: start });
+      const data = await mutate("/api/place", { id: itemId, start: start }, {
+        onError: refusal => {
+          showFitRefusal(refusal, () => placeFlexAt(itemId, refusal.next_free_start));
+        }
+      });
+      if (data) announce(placementMessage(item && item.name, start, data.bounds.wake));
+    }
+
+    // What a placement says: the item and where it landed, for the announcer.
+    function placementMessage(name, start, wakeClock) {
+      return "Placed " + (name || "Flex") + " at " + clockLabel(start, wakeClock) + ".";
     }
 
     async function promoteChecklist(itemId, itemKind) {
@@ -1377,6 +2206,8 @@ function restoreAutofilled(form, fieldNames) {
     });
     document.getElementById("stamp-draft").addEventListener("click", sheetAddDraft);
     document.getElementById("stamp-todo").addEventListener("click", sheetAddTodo);
+    document.getElementById("stamp-library").addEventListener("click", openLibraryPicker);
+    document.getElementById("library-picker-close").addEventListener("click", closeLibraryPicker);
     document.getElementById("wake-cap").addEventListener("click", () => sheetEditBound("wake"));
     document.getElementById("sleep-cap").addEventListener("click", () => sheetEditBound("sleep"));
 
@@ -1431,6 +2262,21 @@ function restoreAutofilled(form, fieldNames) {
       }
     });
 
+    // The start an item of `duration` takes when placed at a Gap's start, or
+    // flush against its end.
+    function gapPlacementStart(gap, duration, atEnd) {
+      if (!atEnd) return gap.dataset.start;
+      return toClock(toMin(gap.dataset.end) - duration);
+    }
+
+    // Places the armed Flex at a Gap's start or end. Non-fitting Gaps are
+    // `disabled` in the DOM (issue #190), so this assumes it already fits.
+    function placeArmedFlexInGap(gap, atEnd) {
+      const info = armedFlexInfo();
+      if (!info) return;
+      placeFlexAt(state.armedFlexId, gapPlacementStart(gap, info.duration, atEnd));
+    }
+
     document.getElementById("rail").addEventListener("click", event => {
       if (!state.current) return;
       const gap = event.target.closest("[data-kind='gap']");
@@ -1438,24 +2284,7 @@ function restoreAutofilled(form, fieldNames) {
         const rect = gap.getBoundingClientRect();
         const isBottom = rect.height > 0 && (event.clientY - rect.top) >= (rect.height / 2);
         if (state.armedFlexId) {
-          const armedFlex = (state.current.flexes || []).find(item => item.id === state.armedFlexId);
-          const duration = Number(armedFlex ? (armedFlex.duration_minutes != null ? armedFlex.duration_minutes : armedFlex.duration) : 0);
-          const wakeClock = state.current.bounds.wake;
-          const gapDuration = gap.dataset.duration != null
-            ? Number(gap.dataset.duration)
-            : (toWakeMin(gap.dataset.end, wakeClock) - toWakeMin(gap.dataset.start, wakeClock));
-          if (duration > gapDuration) {
-            const flexName = armedFlex ? armedFlex.name : "Flex";
-            showToast(`${flexName} (${fmtDur(duration)}) does not fit in this gap (${fmtDur(gapDuration)})`);
-            return;
-          }
-          if (isBottom) {
-            const targetMin = toMin(gap.dataset.end) - duration;
-            const computedStart = toClock(targetMin);
-            placeFlexAt(state.armedFlexId, computedStart);
-          } else {
-            placeFlexAt(state.armedFlexId, gap.dataset.start);
-          }
+          placeArmedFlexInGap(gap, isBottom);
           return;
         }
         sheetGapPlace(gap.dataset.start, gap.dataset.end, isBottom ? "end" : "start");
@@ -1464,7 +2293,7 @@ function restoreAutofilled(form, fieldNames) {
       const block = event.target.closest("[data-kind]");
       if (!block) return;
       if (block.dataset.kind === "anchor") {
-        const item = state.current.anchors.find(anchor => anchor.id === block.dataset.id);
+        const item = findAnchor(block.dataset.id);
         if (item) sheetEditAnchor(item);
         return;
       }
@@ -1572,8 +2401,8 @@ function restoreAutofilled(form, fieldNames) {
       const placeId = event.target.dataset.place;
       if (placeId) {
         event.stopPropagation();
-        const item = findFlex(placeId);
-        if (item) sheetPlace(item);
+        state.armedFlexId = state.armedFlexId === placeId ? null : placeId;
+        if (state.current) render(state.current);
         return;
       }
       const editId = event.target.dataset.editFlex;
@@ -1590,7 +2419,9 @@ function restoreAutofilled(form, fieldNames) {
     });
 
     async function dropTodo(itemId) {
-      await mutate("/api/drop", { kind: "todo", id: itemId });
+      const item = findTodo(itemId);
+      const data = await mutate("/api/drop", { kind: "todo", id: itemId }, { unsavedKey: unsavedItemKey(itemId) });
+      if (data) showDropToast(item, "To-do");
     }
 
     document.getElementById("todos-tray").addEventListener("click", event => {
@@ -1607,12 +2438,27 @@ function restoreAutofilled(form, fieldNames) {
     });
 
     document.getElementById("sheet-backdrop").addEventListener("click", event => {
-      if (event.target.id === "sheet-backdrop" || event.target.dataset.close !== undefined) {
+      if (event.target.id === "sheet-backdrop") {
         closeSheet();
       }
     });
 
     document.getElementById("sheet").addEventListener("click", async event => {
+      if (event.target.dataset.discardUnsaved !== undefined) {
+        event.preventDefault();
+        const form = event.target.closest("form");
+        if (form) discardUnsavedForm(form);
+        return;
+      }
+      if (event.target.dataset.close !== undefined) {
+        closeSheet();
+        return;
+      }
+      const addAnchorHereStart = event.target.dataset.addAnchorHere;
+      if (addAnchorHereStart !== undefined) {
+        sheetAddAnchor(addAnchorHereStart);
+        return;
+      }
       const resetField = event.target.dataset.resetField;
       if (resetField) {
         event.preventDefault();
@@ -1676,7 +2522,9 @@ function restoreAutofilled(form, fieldNames) {
         event.preventDefault();
         const form = document.getElementById("edit-activity");
         const kind = (form && form.kind && form.kind.value) || (form && form.dataset.sourceKind) || "anchor";
-        await mutate("/api/edit", { kind: kind, id: dropActivityId, remove: true });
+        const name = (form && form.name && form.name.value) || "Item";
+        const data = await mutate("/api/edit", { kind: kind, id: dropActivityId, remove: true }, { unsavedKey: unsavedItemKey(dropActivityId) });
+        if (data) showUndoToast(`Dropped “${name}”`);
         return;
       }
       const removeId = event.target.dataset.remove;
@@ -1695,6 +2543,14 @@ function restoreAutofilled(form, fieldNames) {
       if (dropDraftId) {
         event.preventDefault();
         await dropDraft(dropDraftId);
+        return;
+      }
+      const saveDraftNameId = event.target.dataset.saveDraftName;
+      if (saveDraftNameId) {
+        event.preventDefault();
+        const form = document.getElementById("promote-draft");
+        await mutate("/api/edit", { kind: "draft", id: saveDraftNameId, name: form.name.value },
+          { unsavedKey: unsavedItemKey(saveDraftNameId) });
         return;
       }
       const dropTodoId = event.target.dataset.dropTodo;
@@ -1717,41 +2573,21 @@ function restoreAutofilled(form, fieldNames) {
       }
     });
 
+    // Places the armed template Flex/Daily Activity at a Gap's start or end.
+    // Non-fitting Gaps are `disabled` in the DOM (issue #190).
+    function placeTemplateArmedFlexInGap(gap, atEnd) {
+      const info = templateArmedFlexInfo();
+      if (!info) return;
+      placeTemplateArmedFlex(gapPlacementStart(gap, info.duration, atEnd));
+    }
+
     document.getElementById("rail").addEventListener("click", event => {
       if (state.templateMode && state.templateDraft) {
         const gap = event.target.closest("[data-template-gap]");
         if (gap) {
-          if (state.templateArmedFlex) {
-            const { source, index } = state.templateArmedFlex;
-            let duration = 0;
-            let flexName = "Flex";
-            if (source === "flex") {
-              const entry = state.templateDraft.flexes[index];
-              duration = Number(entry ? (entry.duration != null ? entry.duration : entry.duration_minutes) : 0);
-              flexName = entry ? (entry.name || (entry.activity ? ("Activity: " + entry.activity) : ("Flex " + (index + 1)))) : "Flex";
-            } else if (source === "daily") {
-              const entry = state.templateDraft.dailyActivities[index];
-              duration = Number(entry ? (entry.duration_minutes != null ? entry.duration_minutes : entry.duration) : 60);
-              flexName = entry ? entry.name : "Activity";
-            }
-            const wakeClock = state.templateDraft.bounds.wake;
-            const gapDuration = gap.dataset.duration != null
-              ? Number(gap.dataset.duration)
-              : (toWakeMin(gap.dataset.end, wakeClock) - toWakeMin(gap.dataset.start, wakeClock));
-            if (duration > gapDuration) {
-              showToast(`${flexName} (${fmtDur(duration)}) does not fit in this gap (${fmtDur(gapDuration)})`);
-              return;
-            }
-            const rect = gap.getBoundingClientRect();
-            const isBottom = rect.height > 0 && (event.clientY - rect.top) >= (rect.height / 2);
-            if (isBottom) {
-              const targetMin = toMin(gap.dataset.end) - duration;
-              const computedStart = toClock(targetMin);
-              placeTemplateArmedFlex(computedStart);
-            } else {
-              placeTemplateArmedFlex(gap.dataset.start);
-            }
-          }
+          const rect = gap.getBoundingClientRect();
+          const isBottom = rect.height > 0 && (event.clientY - rect.top) >= (rect.height / 2);
+          placeTemplateArmedFlexInGap(gap, isBottom);
           return;
         }
       }
@@ -1766,6 +2602,24 @@ function restoreAutofilled(form, fieldNames) {
       const index = target.dataset.templateIndex;
       if (kind && index !== undefined && state.templateDraft) {
         templateEntryForm(kind, Number(index), target.dataset.templateSourceKind);
+      }
+    });
+
+    // On a focused Gap, Enter places at the start and Shift+Enter at the
+    // end (issue #190, story 51). A non-fitting Gap is `disabled` and so
+    // cannot hold focus, so this only ever fires for a Gap that fits.
+    document.getElementById("rail").addEventListener("keydown", event => {
+      if (event.key !== "Enter") return;
+      const sessionGap = event.target.closest("[data-kind='gap']");
+      if (sessionGap && state.armedFlexId) {
+        event.preventDefault();
+        placeArmedFlexInGap(sessionGap, event.shiftKey);
+        return;
+      }
+      const templateGap = event.target.closest("[data-template-gap]");
+      if (templateGap && state.templateArmedFlex) {
+        event.preventDefault();
+        placeTemplateArmedFlexInGap(templateGap, event.shiftKey);
       }
     });
 
@@ -1807,7 +2661,7 @@ function restoreAutofilled(form, fieldNames) {
           duration_minutes: duration,
           checklist: checklistPayload(form),
           checklist_items: checklistItemsPayload(form)
-        });
+        }, { unsavedKey: unsavedNewKey("anchor") });
         return;
       }
       if (form.id === "template-entry") {
@@ -1907,14 +2761,14 @@ function restoreAutofilled(form, fieldNames) {
           duration_minutes: Number(form.duration_minutes.value),
           checklist: checklistPayload(form),
           checklist_items: checklistItemsPayload(form)
-        });
+        }, { unsavedKey: unsavedNewKey("flex") });
         return;
       }
       if (form.id === "add-draft") {
         await mutate("/api/add", {
           kind: "draft",
           name: form.name.value
-        });
+        }, { reopen: sheetAddDraft, unsavedKey: unsavedNewKey("draft") });
         return;
       }
       if (form.id === "promote-draft") {
@@ -1924,9 +2778,10 @@ function restoreAutofilled(form, fieldNames) {
           if (duration === null) return;
           payload.duration_minutes = duration;
           payload.checklist = checklistPayload(form);
+          payload.checklist_items = checklistItemsPayload(form);
           if (form.kind.value === "anchor") payload.start = clockValue(form.start);
         }
-        await mutate("/api/promote", payload);
+        await mutate("/api/promote", payload, { unsavedKey: unsavedItemKey(form.dataset.id) });
         return;
       }
       if (form.id === "add-todo") {
@@ -1934,7 +2789,7 @@ function restoreAutofilled(form, fieldNames) {
           kind: "todo",
           name: form.name.value,
           note: form.note.value
-        });
+        }, { reopen: sheetAddTodo, unsavedKey: unsavedNewKey("todo") });
         return;
       }
       if (form.id === "edit-draft") {
@@ -1943,10 +2798,6 @@ function restoreAutofilled(form, fieldNames) {
           id: form.dataset.id,
           name: form.name.value
         });
-        return;
-      }
-      if (form.id === "place-flex") {
-        await placeFlexAt(form.dataset.id, clockValue(form.start));
         return;
       }
       if (form.id === "edit-activity" || form.id === "edit-anchor" || form.id === "edit-flex" || form.id === "edit-todo") {
@@ -1968,7 +2819,7 @@ function restoreAutofilled(form, fieldNames) {
           payload.checklist = checklistPayload(form);
           payload.checklist_items = checklistItemsPayload(form);
         }
-        await mutate("/api/edit", payload);
+        await mutate("/api/edit", payload, { unsavedKey: unsavedItemKey(form.dataset.id) });
         return;
       }
       if (form.id === "edit-bounds") {
@@ -1981,23 +2832,72 @@ function restoreAutofilled(form, fieldNames) {
         }
         const payload = { kind: "bounds" };
         payload[form.dataset.which] = clockValue(form.clock);
-        await mutate("/api/edit", payload);
+        await mutate("/api/edit", payload, { unsavedKey: unsavedBoundKey(form.dataset.which) });
       }
     });
 
+    // Single letters are ignored in inputs, text areas, selects, editable
+    // content and open dialogs (acceptance criterion; stories 16, 58).
     function isTypingTarget(target) {
-      return !!(target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA"));
+      return !!(target && (
+        target.tagName === "INPUT" ||
+        target.tagName === "TEXTAREA" ||
+        target.tagName === "SELECT" ||
+        target.isContentEditable
+      ));
+    }
+
+    // Whether any native modal dialog (the form host or a picker) is open.
+    function isAnyDialogOpen() {
+      return Array.prototype.some.call(document.querySelectorAll("dialog"), dialog => dialog.open);
+    }
+
+    // The form inside the open form host that `target` sits in, or null when
+    // no form is open or focus is outside it. Cmd/Ctrl+Enter saves that form
+    // and otherwise Submits (story 28).
+    function focusedFormInSheet(target) {
+      if (!state.sheetOpen) return null;
+      const sheet = document.getElementById("sheet");
+      return sheet.contains(target) ? target.closest("form") : null;
     }
 
     document.addEventListener("keydown", event => {
-      if (event.key === "Escape" && state.sheetOpen) {
-        closeSheet();
-        return;
-      }
+      if (sessionClosed) return;
       const key = event.key.toLowerCase();
       const modifier = event.metaKey || event.ctrlKey;
+      // Cmd/Ctrl+Enter saves the open form when focus is inside it, and
+      // otherwise Submits (acceptance criterion; story 28). Undo and Redo
+      // keep their own keys below.
+      if (modifier && event.key === "Enter") {
+        const openForm = focusedFormInSheet(event.target);
+        if (openForm) {
+          event.preventDefault();
+          openForm.requestSubmit();
+          return;
+        }
+        if (!state.templateMode) {
+          event.preventDefault();
+          trySubmit();
+        }
+        return;
+      }
+      // Esc closes an open dialog, then the form, then disarms (acceptance
+      // criterion; story 57): each press backs out one layer. The Library
+      // picker is the only dialog that is not the form host, so it comes
+      // first; the form host covers both its wide inline and its narrow
+      // dialog rendering.
+      if (event.key === "Escape") {
+        if (document.getElementById("library-picker").open) {
+          closeLibraryPicker();
+        } else if (state.sheetOpen) {
+          closeSheet();
+        } else if (isFlexArmed()) {
+          disarmFlex();
+        }
+        return;
+      }
       if (!modifier) {
-        if (state.sheetOpen) return;
+        if (state.sheetOpen || isAnyDialogOpen()) return;
         if (isTypingTarget(event.target)) return;
         if (key === "a") {
           event.preventDefault();
@@ -2013,10 +2913,10 @@ function restoreAutofilled(form, fieldNames) {
           } else {
             sheetAddFlex();
           }
-        } else if (key === "d") {
+        } else if (key === "d" && !state.templateMode) {
           event.preventDefault();
           sheetAddDraft();
-        } else if (key === "t") {
+        } else if (key === "t" && !state.templateMode) {
           event.preventDefault();
           sheetAddTodo();
         }
@@ -2037,23 +2937,70 @@ function restoreAutofilled(form, fieldNames) {
       mutate("/api/undo", {});
     });
 
-    document.getElementById("submit").addEventListener("click", async () => {
+    let submitting = false;
+    const submitButton = document.getElementById("submit");
+    const SUBMIT_LABEL = submitButton.textContent;
+
+    function resetSubmitButton() {
+      submitting = false;
+      submitButton.disabled = false;
+      submitButton.textContent = SUBMIT_LABEL;
+    }
+
+    async function trySubmit() {
+      if (submitting || sessionClosed) return;
+      captureUnsavedFromOpenForm();
+      // Unsaved input never submits: the planner is sent to that form to save
+      // or discard it first (user story 17).
+      for (const key of Object.keys(state.unsaved)) {
+        if (openUnsavedForm(key)) {
+          showToast("Save or discard your changes here first.");
+          return;
+        }
+        delete state.unsaved[key];
+        refreshUnsavedMarks();
+      }
+      state.submitAttempted = true;
       const blockers = (state.current && state.current.blockers) || [];
       if (blockers.length > 0) {
-        flashBlockers(blockers);
+        render(state.current);
         return;
       }
-      const response = await request("/api/submit", { method: "POST" });
-      if (response.status === 409) {
-        const session = await response.json();
-        render(session);
-        flashBlockers(session.blockers || []);
+      submitting = true;
+      submitButton.disabled = true;
+      submitButton.textContent = "Writing Plan…";
+      const response = await fetchOrServerDown("/api/submit", { method: "POST" }, trySubmit);
+      if (!response) {
+        resetSubmitButton();
+        return;
       }
+      if (response.status === 409) {
+        render(await response.json());
+        resetSubmitButton();
+        return;
+      }
+      if (!response.ok) {
+        resetSubmitButton();
+        return;
+      }
+      enterClosingState();
+    }
+
+    submitButton.addEventListener("click", trySubmit);
+
+    document.getElementById("blockers").addEventListener("click", event => {
+      const button = event.target.closest("[data-focus-item]");
+      if (button) focusBlockedItem(button.dataset.focusItem);
     });
 
     document.getElementById("reset").addEventListener("click", async () => {
-      const response = await request("/api/reset", { method: "POST" });
+      if (sessionClosed) return;
+      const response = await fetchOrServerDown(
+        "/api/reset", { method: "POST" }, () => document.getElementById("reset").click()
+      );
+      if (!response) return;
       render(await response.json());
+      showUndoToast("Session reset");
     });
 
     document.getElementById("undo").addEventListener("click", () => {
@@ -2075,6 +3022,13 @@ function restoreAutofilled(form, fieldNames) {
     const toastEl = document.getElementById("toast");
     if (toastEl) {
       toastEl.addEventListener("click", hideToast);
+    }
+
+    const serverDownRetryEl = document.getElementById("server-down-retry");
+    if (serverDownRetryEl) {
+      serverDownRetryEl.addEventListener("click", () => {
+        if (pendingRetry) pendingRetry();
+      });
     }
 
     loadSession();

@@ -1,6 +1,9 @@
 from datetime import datetime
 from http.client import HTTPConnection
+from io import BytesIO
 from pathlib import Path
+from typing import Callable
+from urllib.request import Request
 import json
 import socket
 import threading
@@ -10,7 +13,13 @@ import pytest
 
 from tomorrow.cli import main
 from tomorrow.plan import PLAN_FILENAME
-from tomorrow.session_http import SESSION_HOST, SESSION_PORT, bind_session_server, run_session
+from tomorrow.session_http import (
+    SESSION_HOST,
+    SESSION_PORT,
+    bind_session_server,
+    default_opener,
+    run_session,
+)
 
 
 def _write_defaults(tmp_path: Path) -> None:
@@ -177,11 +186,17 @@ def test_busy_port_prints_and_exits_without_hunting(
     assert not _plan_path(tmp_path).exists()
 
 
-def _start_server(tmp_path: Path, *, now: datetime | None = None):
+def _start_server(
+    tmp_path: Path,
+    *,
+    now: datetime | None = None,
+    opener: Callable[[Request], object] = default_opener,
+):
     server = bind_session_server(
         tmp_path,
         output_dir=_desktop_dir(tmp_path),
         now=now or datetime(2026, 8, 10, 22, 0),
+        opener=opener,
     )
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -600,7 +615,7 @@ def test_add_place_change_duration_and_drop_flex_over_http(tmp_path: Path) -> No
         place_status, placed_body = _http(
             "POST",
             "/api/place",
-            payload={"id": item_id, "start": "22:00"},
+            payload={"id": item_id, "start": "20:00"},
         )
         change_duration_status, changed_duration_body = _http(
             "POST",
@@ -625,7 +640,7 @@ def test_add_place_change_duration_and_drop_flex_over_http(tmp_path: Path) -> No
     assert added["flexes"][0]["id"]
     assert "undo" not in added
     assert place_status == 200
-    assert placed["flexes"][0]["start"] == "22:00"
+    assert placed["flexes"][0]["start"] == "20:00"
     assert "undo" not in placed
     assert change_duration_status == 200
     assert changed_duration["flexes"][0]["duration_minutes"] == 45

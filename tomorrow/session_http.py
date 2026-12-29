@@ -25,6 +25,7 @@ from tomorrow.library import (
     suggest_activity,
 )
 from tomorrow.session import (
+    FlexDoesNotFitError,
     add_anchor,
     add_draft,
     add_flex,
@@ -73,8 +74,16 @@ def default_opener(request: Request) -> object:
 
 _default_opener = default_opener
 
-_PAGE_PATH = Path(__file__).parent / "static" / "session.html"
-_LIBRARY_PAGE_PATH = Path(__file__).parent / "static" / "library.html"
+_STATIC_DIR = Path(__file__).parent / "static"
+_PAGE_PATH = _STATIC_DIR / "session.html"
+_LIBRARY_PAGE_PATH = _STATIC_DIR / "library.html"
+_STATIC_ASSET_TYPES = {
+    "/static/session-page.js": "text/javascript; charset=utf-8",
+    "/static/session-state.js": "text/javascript; charset=utf-8",
+    "/static/clock.js": "text/javascript; charset=utf-8",
+    "/static/rail.js": "text/javascript; charset=utf-8",
+    "/static/shared.css": "text/css; charset=utf-8",
+}
 
 
 def _checklist_kwargs(payload: dict) -> dict[str, object]:
@@ -198,13 +207,18 @@ class SessionHandler(BaseHTTPRequestHandler):
             body = _PAGE_PATH.read_bytes()
             self._send(200, "text/html; charset=utf-8", body)
             return
-        if path in {
-            "/static/session-page.js",
-            "/static/session-state.js",
-            "/static/clock.js",
-        }:
-            asset = Path(__file__).parent / "static" / Path(path).name
-            self._send(200, "text/javascript; charset=utf-8", asset.read_bytes())
+        if path in _STATIC_ASSET_TYPES:
+            asset = _STATIC_DIR / Path(path).name
+            self._send(200, _STATIC_ASSET_TYPES[path], asset.read_bytes())
+            return
+        if path.startswith("/static/fonts/") and path.endswith(".woff2"):
+            # Fonts are the one open-ended asset route: taking only the file name
+            # keeps a crafted path inside the fonts folder.
+            asset = _STATIC_DIR / "fonts" / Path(path).name
+            if not asset.is_file():
+                self.send_error(404)
+                return
+            self._send(200, "font/woff2", asset.read_bytes())
             return
         if path == "/api/session":
             self._send_json(200, session_view(self.server.repo_root, **self._view_args()))
@@ -350,6 +364,11 @@ class SessionHandler(BaseHTTPRequestHandler):
                 except KeyError as exc:
                     self._send_json(400, {"error": f"Item not found: {exc.args[0] if exc.args else ''}"})
                     return
+                except FlexDoesNotFitError as exc:
+                    self._send_json(
+                        400, {"error": str(exc), "next_free_start": exc.next_free_start}
+                    )
+                    return
                 except ValueError as exc:
                     self._send_json(400, {"error": str(exc)})
                     return
@@ -368,6 +387,9 @@ class SessionHandler(BaseHTTPRequestHandler):
                 )
             except KeyError as exc:
                 self._send_json(400, {"error": f"Item not found: {exc.args[0] if exc.args else ''}"})
+                return
+            except FlexDoesNotFitError as exc:
+                self._send_json(400, {"error": str(exc), "next_free_start": exc.next_free_start})
                 return
             except ValueError as exc:
                 self._send_json(400, {"error": str(exc)})
@@ -401,6 +423,9 @@ class SessionHandler(BaseHTTPRequestHandler):
                 )
             except KeyError as exc:
                 self._send_json(400, {"error": f"Item not found: {exc.args[0] if exc.args else ''}"})
+                return
+            except FlexDoesNotFitError as exc:
+                self._send_json(400, {"error": str(exc), "next_free_start": exc.next_free_start})
                 return
             except ValueError as exc:
                 self._send_json(400, {"error": str(exc)})
@@ -443,9 +468,6 @@ class SessionHandler(BaseHTTPRequestHandler):
         if path == "/api/promote":
             payload = self._read_json()
             duration = payload.get("duration_minutes")
-            extra = {}
-            if "checklist" in payload:
-                extra["checklist"] = payload.get("checklist")
             try:
                 view = promote_draft(
                     self.server.repo_root,
@@ -454,11 +476,14 @@ class SessionHandler(BaseHTTPRequestHandler):
                     duration_minutes=int(duration) if duration is not None else None,
                     start=payload.get("start") or None,
                     name=payload.get("name"),
-                    **extra,
+                    **_checklist_kwargs(payload),
                     **self._view_args(),
                 )
             except KeyError as exc:
                 self._send_json(400, {"error": f"Item not found: {exc.args[0] if exc.args else ''}"})
+                return
+            except FlexDoesNotFitError as exc:
+                self._send_json(400, {"error": str(exc), "next_free_start": exc.next_free_start})
                 return
             except ValueError as exc:
                 self._send_json(400, {"error": str(exc)})

@@ -8,16 +8,27 @@ const { chromium } = require("playwright");
 
 const DEFAULT_STATIC_ROOT = path.resolve(__dirname, "../../tomorrow/static");
 
+const CONTENT_TYPES = {
+  ".js": "text/javascript",
+  ".css": "text/css",
+  ".woff2": "font/woff2",
+};
+
+// Content type for a served static file; a stylesheet served as text/html is ignored by the browser.
+function contentTypeFor(file) {
+  return CONTENT_TYPES[path.extname(file)] || "text/html";
+}
+
 function createStaticServer(staticRoot = DEFAULT_STATIC_ROOT) {
   return http.createServer((request, response) => {
     const urlPath = new URL(request.url, "http://localhost").pathname;
-    const file = urlPath === "/" ? "session.html" : path.basename(urlPath);
-    const filePath = path.join(staticRoot, file);
+    const file = urlPath === "/" ? "session.html" : urlPath.replace(/^\/static\//, "");
+    const filePath = path.join(staticRoot, path.normalize(file));
     if (!filePath.startsWith(staticRoot) || !fs.existsSync(filePath)) {
       response.writeHead(404).end();
       return;
     }
-    response.setHeader("Content-Type", file.endsWith(".js") ? "text/javascript" : "text/html");
+    response.setHeader("Content-Type", contentTypeFor(file));
     response.end(fs.readFileSync(filePath));
   });
 }

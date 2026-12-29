@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
+from itertools import combinations
 from typing import Sequence, Union
 
 from tomorrow.defaults import DayBounds
@@ -102,7 +103,7 @@ class Gap:
 
 @dataclass(frozen=True)
 class DraftUnfinishedBlocker:
-    """A Draft has not yet been promoted to an Anchor (or Flex)."""
+    """A Draft has not yet been promoted to an Anchor, Flex or To-do, or Dropped."""
 
     draft: Draft
 
@@ -240,7 +241,13 @@ def _anchor_occupied_minutes(anchor: Anchor) -> int:
 
 
 def compute_gaps(*, bounds: DayBounds, anchors: Sequence[Anchor]) -> tuple[Gap, ...]:
-    """Return Gaps between wake/sleep and Anchors, in start order."""
+    """Return Gaps between wake/sleep and Anchors, in start order.
+
+    The cursor only ever advances: a short Anchor that ends before the
+    cursor already reached (because it sits inside a longer Anchor) must
+    not pull the cursor backwards, or the stretch still covered by the
+    longer Anchor would reopen as a false Gap.
+    """
 
     wake = parse_clock(bounds.wake)
     sleep = parse_clock(bounds.sleep)
@@ -248,11 +255,17 @@ def compute_gaps(*, bounds: DayBounds, anchors: Sequence[Anchor]) -> tuple[Gap, 
 
     gaps: list[Gap] = []
     cursor = wake
+    cursor_minutes = 0
     for anchor in ordered:
-        if minutes_since_wake(anchor.start, wake=wake) > minutes_since_wake(cursor, wake=wake):
+        start_minutes = minutes_since_wake(anchor.start, wake=wake)
+        end_minutes = start_minutes + _anchor_occupied_minutes(anchor)
+        if start_minutes > cursor_minutes:
             gaps.append(Gap(start=cursor, end=anchor.start))
-        cursor = anchor.end
-    if minutes_since_wake(sleep, wake=wake) > minutes_since_wake(cursor, wake=wake):
+        if end_minutes > cursor_minutes:
+            cursor = anchor.end
+            cursor_minutes = end_minutes
+    sleep_minutes = minutes_since_wake(sleep, wake=wake)
+    if sleep_minutes > cursor_minutes:
         gaps.append(Gap(start=cursor, end=sleep))
     return tuple(gaps)
 
@@ -313,6 +326,173 @@ def validate_flex_placement(
     return True
 
 
+@dataclass(frozen=True)
+class _OccupiedSpan:
+    """Time already taken, as minutes since wake, with a phrase naming its owner."""
+
+    start: int
+    end: int
+    owner: str
+
+
+def _occupied_spans(
+    *, anchors: Sequence[Anchor], other_flexes: Sequence[Flex], wake: time
+) -> tuple[_OccupiedSpan, ...]:
+    """The spans Anchors and placed Flex occupy, Anchors first."""
+
+    spans: list[_OccupiedSpan] = []
+    for anchor in anchors:
+        start = minutes_since_wake(anchor.start, wake=wake)
+        spans.append(
+            _OccupiedSpan(
+                start=start,
+                end=start + _anchor_occupied_minutes(anchor),
+                owner=f"Anchor '{anchor.name}' ({anchor.start:%H:%M}\u2013{anchor.end:%H:%M})",
+            )
+        )
+    for other in other_flexes:
+        if other.start is None:
+            continue
+        start = minutes_since_wake(other.start, wake=wake)
+        spans.append(
+            _OccupiedSpan(
+                start=start,
+                end=start + _occupied_minutes(other.duration),
+                owner=f"Flex '{other.name}' ({other.start:%H:%M}\u2013{other.end:%H:%M})",
+            )
+        )
+    return tuple(spans)
+
+
+def _flex_fit_failure(
+    start: time,
+    duration: timedelta,
+    *,
+    bounds: DayBounds,
+    anchors: Sequence[Anchor],
+    other_flexes: Sequence[Flex],
+) -> str | None:
+    """The first reason this placement does not fit, as a clause about the
+    item ("overlaps Anchor 'Standup' (07:00-07:15)"), or `None` when it fits.
+
+    The one fit rule behind `flex_fits` and `describe_flex_fit_failure`
+    (see spec #176, Fit rule): within day bounds, overlapping no Anchor and no
+    other placed Flex, touching edges allowed.
+    """
+
+    wake = parse_clock(bounds.wake)
+    sleep = parse_clock(bounds.sleep)
+    start_minutes = minutes_since_wake(start, wake=wake)
+    end_minutes = start_minutes + _occupied_minutes(duration)
+    if end_minutes > minutes_since_wake(sleep, wake=wake):
+        return f"would run past sleep ({sleep:%H:%M})"
+
+    for span in _occupied_spans(anchors=anchors, other_flexes=other_flexes, wake=wake):
+        if start_minutes < span.end and end_minutes > span.start:
+            return f"overlaps {span.owner}"
+
+    return None
+
+
+def flex_fits(
+    start: time,
+    duration: timedelta,
+    *,
+    bounds: DayBounds,
+    anchors: Sequence[Anchor],
+    other_flexes: Sequence[Flex],
+) -> bool:
+    """Whether a Flex of `duration` starting at `start` fits: within day
+    bounds, overlapping no Anchor and no other placed Flex. Touching edges
+    are allowed. This is the one fit check every placement route uses
+    (see spec #176, Fit rule).
+    """
+
+    return (
+        _flex_fit_failure(
+            start, duration, bounds=bounds, anchors=anchors, other_flexes=other_flexes
+        )
+        is None
+    )
+
+
+def describe_flex_fit_failure(
+    name: str,
+    start: time,
+    duration: timedelta,
+    *,
+    bounds: DayBounds,
+    anchors: Sequence[Anchor],
+    other_flexes: Sequence[Flex],
+) -> str:
+    """Name the first reason `name` placed at `start` for `duration` fails
+    `flex_fits`. Only meaningful when that check already failed.
+    """
+
+    failure = _flex_fit_failure(
+        start, duration, bounds=bounds, anchors=anchors, other_flexes=other_flexes
+    )
+    if failure is None:
+        return f"'{name}' does not fit."
+    return f"'{name}' {failure}."
+
+
+def _time_from_wake_offset(minutes: int, *, wake: time) -> time:
+    """The clock time `minutes` after wake."""
+
+    combined = datetime.combine(date(2000, 1, 1), wake) + timedelta(minutes=minutes)
+    return combined.time()
+
+
+def find_next_free_start(
+    duration: timedelta,
+    *,
+    bounds: DayBounds,
+    anchors: Sequence[Anchor],
+    other_flexes: Sequence[Flex],
+    requested_start: time,
+) -> time | None:
+    """The next start fitting `duration`: the first at or after
+    `requested_start`, else the first in the day, else `None`.
+    """
+
+    wake = parse_clock(bounds.wake)
+    sleep_minutes = minutes_since_wake(parse_clock(bounds.sleep), wake=wake)
+    needed = _occupied_minutes(duration)
+    spans = sorted(
+        _occupied_spans(anchors=anchors, other_flexes=other_flexes, wake=wake),
+        key=lambda span: span.start,
+    )
+
+    # Spans can reach past sleep, because an Anchor outside day bounds is
+    # marked and never refused; clip them, or a window would offer a start
+    # that `flex_fits` then rejects for running past sleep.
+    free: list[tuple[int, int]] = []
+    cursor = 0
+    for span in spans:
+        span_start = min(span.start, sleep_minutes)
+        if span_start > cursor:
+            free.append((cursor, span_start))
+        cursor = max(cursor, min(span.end, sleep_minutes))
+    if sleep_minutes > cursor:
+        free.append((cursor, sleep_minutes))
+
+    requested_minutes = minutes_since_wake(requested_start, wake=wake)
+    first_in_day: int | None = None
+    for window_start, window_end in free:
+        if window_end - window_start < needed:
+            continue
+        if first_in_day is None:
+            first_in_day = window_start
+        candidate = max(window_start, requested_minutes)
+        if candidate + needed <= window_end:
+            return _time_from_wake_offset(candidate, wake=wake)
+
+    if first_in_day is None:
+        return None
+    return _time_from_wake_offset(first_in_day, wake=wake)
+
+
 def finalize_plan(
     *,
     bounds: DayBounds,
@@ -346,12 +526,15 @@ def finalize_plan(
         if end_minutes > sleep_minutes:
             blockers.append(AnchorOutOfBoundsBlocker(anchor=anchor))
 
-    for first, second in zip(ordered_anchors, ordered_anchors[1:]):
-        first_end_minutes = minutes_since_wake(
-            first.start, wake=wake
-        ) + _anchor_occupied_minutes(first)
+    # Checked for every pair, not just neighbours in start order: a short
+    # Anchor nested inside a longer one can overlap an Anchor that starts
+    # even later, past the short one's own end.
+    for first, second in combinations(ordered_anchors, 2):
+        first_start_minutes = minutes_since_wake(first.start, wake=wake)
+        first_end_minutes = first_start_minutes + _anchor_occupied_minutes(first)
         second_start_minutes = minutes_since_wake(second.start, wake=wake)
-        if second_start_minutes < first_end_minutes:
+        second_end_minutes = second_start_minutes + _anchor_occupied_minutes(second)
+        if first_start_minutes < second_end_minutes and second_start_minutes < first_end_minutes:
             blockers.append(AnchorOverlapBlocker(first=first, second=second))
 
     gaps = compute_gaps(bounds=bounds, anchors=ordered_anchors)
@@ -393,7 +576,10 @@ def describe_blocker(blocker: Blocker) -> str:
     """Human-readable summary of a blocker, for CLI/adapter output only."""
 
     if isinstance(blocker, DraftUnfinishedBlocker):
-        return f"Draft '{blocker.draft.name}' is not yet promoted to an Anchor or Flex."
+        return (
+            f"Draft '{blocker.draft.name}' is not yet resolved: promote it to an "
+            "Anchor, Flex or To-do, or Drop it."
+        )
     if isinstance(blocker, AnchorOverlapBlocker):
         return (
             f"Anchor '{blocker.first.name}' ({blocker.first.start:%H:%M}\u2013"
